@@ -490,7 +490,7 @@ void usbClientTask(void* arg) {
 bool UsbPrinterHost::begin() {
     g_usb.outMutex = xSemaphoreCreateMutex();
     g_usb.outDoneSem = xSemaphoreCreateBinary();
-    g_usb.rxLineQueue = xQueueCreate(32, sizeof(char*));
+    g_usb.rxLineQueue = xQueueCreate(64, sizeof(char*));
 
     if (g_usb.outMutex == nullptr || g_usb.outDoneSem == nullptr || g_usb.rxLineQueue == nullptr) {
         Serial.println("[USB] Blad alokacji prymitywow FreeRTOS");
@@ -546,16 +546,11 @@ bool UsbPrinterHost::isConnected() const {
     return g_usb.connected;
 }
 
-bool UsbPrinterHost::sendLine(const String& line) {
+bool UsbPrinterHost::sendRaw(const char* data, size_t len) {
     if (!g_usb.connected || g_usb.outTransfer == nullptr || g_usb.devHandle == nullptr) {
         return false;
     }
-
-    String payload = line;
-    if (!payload.endsWith("\n")) {
-        payload += "\n";
-    }
-    if (payload.length() > 250) {
+    if (data == nullptr || len == 0 || len > 250) {
         return false;
     }
 
@@ -566,8 +561,8 @@ bool UsbPrinterHost::sendLine(const String& line) {
     // Wyczysc ewentualny zalegly semafor
     xSemaphoreTake(g_usb.outDoneSem, 0);
 
-    memcpy(g_usb.outTransfer->data_buffer, payload.c_str(), payload.length());
-    g_usb.outTransfer->num_bytes = payload.length();
+    memcpy(g_usb.outTransfer->data_buffer, data, len);
+    g_usb.outTransfer->num_bytes = len;
 
     bool ok = false;
     if (usb_host_transfer_submit(g_usb.outTransfer) == ESP_OK) {
@@ -578,6 +573,18 @@ bool UsbPrinterHost::sendLine(const String& line) {
 
     xSemaphoreGive(g_usb.outMutex);
     return ok;
+}
+
+bool UsbPrinterHost::sendLine(const String& line) {
+    if (!g_usb.connected || g_usb.outTransfer == nullptr || g_usb.devHandle == nullptr) {
+        return false;
+    }
+
+    String payload = line;
+    if (!payload.endsWith("\n")) {
+        payload += "\n";
+    }
+    return sendRaw(payload.c_str(), payload.length());
 }
 
 bool UsbPrinterHost::readLine(String& outLine) {

@@ -81,5 +81,15 @@ void loop() {
         }
     }
 
-    delay(marlinBridge.isBusyWithSdTransfer() ? 1 : 5);
+    if (marlinBridge.isBusyWithSdTransfer()) {
+        static uint32_t lastYieldDelayMs = 0;
+        if (millis() - lastYieldDelayMs >= 100) {
+            lastYieldDelayMs = millis();
+            delay(1); // Zapobiega zadzialaniu Task Watchdoga na Core 1
+        } else {
+            taskYIELD();
+        }
+    } else {
+        delay(5);
+    }
 }

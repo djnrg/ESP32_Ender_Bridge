@@ -12,6 +12,7 @@ public:
 
     bool isConnected() const;
     bool sendLine(const String& line);
+    bool sendRaw(const char* data, size_t len);
     bool readLine(String& outLine);
     void printDiagnostics() const;
 };
