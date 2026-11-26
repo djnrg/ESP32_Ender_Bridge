@@ -17,6 +17,8 @@ struct MarlinState {
 
     PrinterTemperatures temps;
     uint32_t lastTempPollMs = 0;
+    bool wasConnected = false;
+    uint32_t lastSyncResetMs = 0;
 
     std::vector<String> cmdQueue;
     bool waitingForCmdOk = false;
@@ -32,39 +34,41 @@ struct MarlinState {
     BridgeUploadState uploadState = BridgeUploadState::IDLE;
     bool waitingForSdOk = false;
     uint32_t sdStepSentMs = 0;
+    uint32_t sdLineNumber = 0;
+    bool sdOpenedFile = false;
+    String lastSdFormattedLine;
+    uint8_t sdResendCount = 0;
     String lastError;
 };
 
 MarlinState g_marlin;
 
 String sanitizeSdFilename(const String& rawName) {
-    // Wyciagnij samą nazwę pliku bez ścieżki
+    // Wyciagnij sama nazwe pliku bez sciezki
     int slash = rawName.lastIndexOf('/');
     int bslash = rawName.lastIndexOf('\\');
     int cut = max(slash, bslash);
     String name = (cut >= 0) ? rawName.substring(cut + 1) : rawName;
 
+    // Usun rozszerzenie
+    int dot = name.lastIndexOf('.');
+    String base = (dot > 0) ? name.substring(0, dot) : name;
+
+    // Format 8.3 wielkimi literami (najbezpieczniejszy dla Marlina FAT32 na Ender 3 V2)
     String clean;
-    clean.reserve(name.length());
-    for (size_t i = 0; i < name.length(); ++i) {
-        char c = name[i];
-        if (isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.') {
+    clean.reserve(8);
+    for (size_t i = 0; i < base.length() && clean.length() < 8; ++i) {
+        char c = static_cast<char>(toupper(static_cast<unsigned char>(base[i])));
+        if (isalnum(static_cast<unsigned char>(c)) || c == '_') {
             clean += c;
-        } else if (c == ' ') {
+        } else if (c == ' ' || c == '-') {
             clean += '_';
         }
     }
     if (clean.length() == 0) {
-        clean = "print.gco";
+        clean = "PRINT";
     }
-    // Marlin na karcie SD bezpiecznie przyjmuje nazwy do ~20 znaków
-    if (clean.length() > 20) {
-        int dot = clean.lastIndexOf('.');
-        String ext = (dot >= 0) ? clean.substring(dot) : ".gco";
-        if (ext.length() > 6) ext = ".gco";
-        clean = clean.substring(0, 20 - ext.length()) + ext;
-    }
-    return clean;
+    return clean + ".GCO";
 }
 
 void parseTemperatureLine(const String& line) {
@@ -121,14 +125,29 @@ bool extractNextGcodeLine(String& outLine) {
         }
         line.trim();
         if (line.length() > 0) {
-            outLine = line;
-            return true;
+            if (line.length() > 80) {
+                line = line.substring(0, 80);
+                line.trim();
+            }
+            if (line.length() > 0) {
+                outLine = line;
+                return true;
+            }
         }
     }
     return false;
 }
 
-void processSdTransfer(bool gotOk, const String& rxLine) {
+String formatMarlinLine(uint32_t lineNum, const String& cmd) {
+    String msg = "N" + String(lineNum) + " " + cmd;
+    uint8_t cs = 0;
+    for (size_t i = 0; i < msg.length(); ++i) {
+        cs ^= static_cast<uint8_t>(msg[i]);
+    }
+    return msg + "*" + String(cs);
+}
+
+void processSdTransfer(bool gotOk, bool gotOpenFailed, bool gotDoneSaving, bool gotResend) {
     if (g_marlin.usb == nullptr || !g_marlin.usb->isConnected()) {
         g_marlin.lastError = "Utracono polaczenie USB podczas zapisu na SD";
         g_marlin.uploadState = BridgeUploadState::IDLE;
@@ -136,13 +155,40 @@ void processSdTransfer(bool gotOk, const String& rxLine) {
         return;
     }
 
+    if (gotOpenFailed) {
+        g_marlin.lastError = "Blad otwarcia pliku na karcie SD (brak karty SD?)";
+        Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+        g_marlin.uploadState = BridgeUploadState::IDLE;
+        g_marlin.waitingForSdOk = false;
+        return;
+    }
+
     uint32_t now = millis();
     if (g_marlin.waitingForSdOk) {
-        if (gotOk) {
+        if (gotResend && g_marlin.lastSdFormattedLine.length() > 0) {
+            if (g_marlin.sdResendCount < 5) {
+                g_marlin.sdResendCount++;
+                g_marlin.usb->sendLine(g_marlin.lastSdFormattedLine);
+                g_marlin.sdStepSentMs = now;
+                return;
+            }
+            g_marlin.lastError = "Zbyt wiele bledow Resend podczas zapisu SD";
+            Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+            g_marlin.uploadState = BridgeUploadState::IDLE;
             g_marlin.waitingForSdOk = false;
+            return;
+        }
+
+        if (gotOk || (g_marlin.uploadState == BridgeUploadState::STARTING_PRINT && gotDoneSaving)) {
+            g_marlin.waitingForSdOk = false;
+            g_marlin.sdResendCount = 0;
         } else if (now - g_marlin.sdStepSentMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS) {
             g_marlin.lastError = "Timeout odpowiedzi ok z Marlina podczas zapisu SD";
-            Serial.printf("[MARLIN] %s\n", g_marlin.lastError.c_str());
+            Serial.printf("[MARLIN] %s (stan=%d, offset=%u/%u)\n",
+                          g_marlin.lastError.c_str(),
+                          static_cast<int>(g_marlin.uploadState),
+                          static_cast<unsigned int>(g_marlin.streamOffset),
+                          static_cast<unsigned int>(g_marlin.uploadLen));
             g_marlin.uploadState = BridgeUploadState::IDLE;
             g_marlin.waitingForSdOk = false;
             return;
@@ -153,9 +199,21 @@ void processSdTransfer(bool gotOk, const String& rxLine) {
 
     switch (g_marlin.uploadState) {
         case BridgeUploadState::SD_OPENING: {
-            String cmd = "M28 " + g_marlin.targetFilename;
-            if (g_marlin.usb->sendLine(cmd)) {
-                Serial.printf("[SD] %s\n", cmd.c_str());
+            // Poczekaj na ewentualne zalegle ok z poprzedniego M105
+            if (g_marlin.waitingForCmdOk) {
+                if (now - g_marlin.cmdSentMs < 1500) {
+                    return;
+                }
+                g_marlin.waitingForCmdOk = false;
+            }
+            // Najpierw resetujemy licznik linii Marlina do 0 (N0 M110 N0*cs)
+            String resetCmd = formatMarlinLine(0, "M110 N0");
+            if (g_marlin.usb->sendLine(resetCmd)) {
+                Serial.printf("[SD] %s\n", resetCmd.c_str());
+                g_marlin.sdLineNumber = 1;
+                g_marlin.sdOpenedFile = false;
+                g_marlin.sdResendCount = 0;
+                g_marlin.lastSdFormattedLine = resetCmd;
                 g_marlin.waitingForSdOk = true;
                 g_marlin.sdStepSentMs = now;
                 g_marlin.uploadState = BridgeUploadState::SD_STREAMING;
@@ -164,15 +222,23 @@ void processSdTransfer(bool gotOk, const String& rxLine) {
         }
 
         case BridgeUploadState::SD_STREAMING: {
-            if (rxLine.indexOf("open failed") >= 0) {
-                g_marlin.lastError = "Blad otwarcia pliku na karcie SD (brak karty SD?)";
-                Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
-                g_marlin.uploadState = BridgeUploadState::IDLE;
-                return;
+            if (!g_marlin.sdOpenedFile) {
+                String openCmd = formatMarlinLine(g_marlin.sdLineNumber++, "M28 " + g_marlin.targetFilename);
+                if (g_marlin.usb->sendLine(openCmd)) {
+                    Serial.printf("[SD] %s\n", openCmd.c_str());
+                    g_marlin.sdOpenedFile = true;
+                    g_marlin.lastSdFormattedLine = openCmd;
+                    g_marlin.waitingForSdOk = true;
+                    g_marlin.sdStepSentMs = now;
+                }
+                break;
             }
+
             String nextLine;
             if (extractNextGcodeLine(nextLine)) {
-                if (g_marlin.usb->sendLine(nextLine)) {
+                String formatted = formatMarlinLine(g_marlin.sdLineNumber++, nextLine);
+                if (g_marlin.usb->sendLine(formatted)) {
+                    g_marlin.lastSdFormattedLine = formatted;
                     g_marlin.waitingForSdOk = true;
                     g_marlin.sdStepSentMs = now;
                 }
@@ -183,8 +249,10 @@ void processSdTransfer(bool gotOk, const String& rxLine) {
         }
 
         case BridgeUploadState::SD_CLOSING: {
-            if (g_marlin.usb->sendLine("M29")) {
-                Serial.println("[SD] M29 (zapis zakonczony)");
+            String closeCmd = formatMarlinLine(g_marlin.sdLineNumber++, "M29");
+            if (g_marlin.usb->sendLine(closeCmd)) {
+                Serial.printf("[SD] %s (zamykanie pliku)\n", closeCmd.c_str());
+                g_marlin.lastSdFormattedLine = closeCmd;
                 g_marlin.waitingForSdOk = true;
                 g_marlin.sdStepSentMs = now;
                 if (g_marlin.startPrintAfter) {
@@ -197,11 +265,12 @@ void processSdTransfer(bool gotOk, const String& rxLine) {
         }
 
         case BridgeUploadState::STARTING_PRINT: {
-            String selectAndPrint = "M23 " + g_marlin.targetFilename;
-            if (g_marlin.usb->sendLine(selectAndPrint)) {
-                Serial.printf("[SD] %s -> M24\n", selectAndPrint.c_str());
+            String selectCmd = formatMarlinLine(g_marlin.sdLineNumber++, "M23 " + g_marlin.targetFilename);
+            if (g_marlin.usb->sendLine(selectCmd)) {
+                Serial.printf("[SD] %s -> M24\n", selectCmd.c_str());
                 delay(50);
-                g_marlin.usb->sendLine("M24");
+                String printCmd = formatMarlinLine(g_marlin.sdLineNumber++, "M24");
+                g_marlin.usb->sendLine(printCmd);
                 g_marlin.uploadState = BridgeUploadState::IDLE;
             }
             break;
@@ -243,6 +312,9 @@ void MarlinBridge::update() {
 
     String rxLine;
     bool gotOk = false;
+    bool gotOpenFailed = false;
+    bool gotDoneSaving = false;
+    bool gotResend = false;
     while (g_marlin.usb->readLine(rxLine)) {
         if (rxLine.indexOf("T:") >= 0) {
             parseTemperatureLine(rxLine);
@@ -250,12 +322,28 @@ void MarlinBridge::update() {
         if (rxLine.startsWith("ok") || rxLine.indexOf(" ok") >= 0) {
             gotOk = true;
         }
-        if (g_marlin.uploadState == BridgeUploadState::IDLE) {
+        if (rxLine.indexOf("open failed") >= 0) {
+            gotOpenFailed = true;
+        }
+        if (rxLine.indexOf("Done saving file") >= 0) {
+            gotDoneSaving = true;
+        }
+        if (rxLine.startsWith("Resend:")) {
+            gotResend = true;
+        }
+        if (g_marlin.uploadState == BridgeUploadState::IDLE ||
+            !rxLine.startsWith("ok") ||
+            rxLine.indexOf("Error") >= 0 ||
+            rxLine.indexOf("Resend") >= 0 ||
+            rxLine.indexOf("Writing") >= 0 ||
+            rxLine.indexOf("Done") >= 0 ||
+            rxLine.indexOf("open failed") >= 0) {
             Serial.printf("[ENDER -> ESP] %s\n", rxLine.c_str());
         }
     }
 
     if (!g_marlin.usb->isConnected()) {
+        g_marlin.wasConnected = false;
         if (g_marlin.uploadState != BridgeUploadState::IDLE &&
             g_marlin.uploadState != BridgeUploadState::RECEIVING_HTTP) {
             g_marlin.uploadState = BridgeUploadState::IDLE;
@@ -265,14 +353,41 @@ void MarlinBridge::update() {
         return;
     }
 
-    // Priorytet 1: Trwajacy transfer pliku G-code na karte SD drukarki
-    if (g_marlin.uploadState != BridgeUploadState::IDLE &&
-        g_marlin.uploadState != BridgeUploadState::RECEIVING_HTTP) {
-        processSdTransfer(gotOk, rxLine);
+    uint32_t now = millis();
+
+    // Przy nowym polaczeniu USB resetujemy licznik linii Marlina (M110 N0)
+    if (!g_marlin.wasConnected) {
+        g_marlin.wasConnected = true;
+        g_marlin.lastSyncResetMs = now;
+        String syncCmd = formatMarlinLine(0, "M110 N0");
+        g_marlin.usb->sendLine(syncCmd);
+        Serial.printf("[MARLIN] Sync przy polaczeniu: %s\n", syncCmd.c_str());
+        g_marlin.waitingForCmdOk = true;
+        g_marlin.cmdSentMs = now;
         return;
     }
 
-    uint32_t now = millis();
+    // Priorytet 1: Trwajacy transfer pliku G-code na karte SD drukarki
+    if (g_marlin.uploadState != BridgeUploadState::IDLE &&
+        g_marlin.uploadState != BridgeUploadState::RECEIVING_HTTP) {
+        if (gotOk) {
+            g_marlin.waitingForCmdOk = false;
+        }
+        processSdTransfer(gotOk, gotOpenFailed, gotDoneSaving, gotResend);
+        return;
+    }
+
+    // Jesli w trybie IDLE drukarka zglosi Resend/No Checksum, automatycznie resynchronizujemy M110 N0
+    if (gotResend && (now - g_marlin.lastSyncResetMs >= 2000)) {
+        g_marlin.lastSyncResetMs = now;
+        String syncCmd = formatMarlinLine(0, "M110 N0");
+        g_marlin.usb->sendLine(syncCmd);
+        Serial.printf("[MARLIN] Auto-resync po Resend: %s\n", syncCmd.c_str());
+        g_marlin.waitingForCmdOk = true;
+        g_marlin.cmdSentMs = now;
+        return;
+    }
+
     if (g_marlin.waitingForCmdOk) {
         if (gotOk || (now - g_marlin.cmdSentMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS)) {
             g_marlin.waitingForCmdOk = false;

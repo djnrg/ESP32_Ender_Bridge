@@ -45,7 +45,8 @@ struct UsbHostState {
 
     std::atomic<uint32_t> daemonLoops{0};
     std::atomic<uint32_t> clientLoops{0};
-    uint8_t pendingDevAddr = 0;
+    std::atomic<uint8_t> pendingDevAddr{0};
+    std::atomic<bool> pendingDisconnect{false};
 };
 
 UsbHostState g_usb;
@@ -460,11 +461,9 @@ void openAndConfigureDevice(uint8_t devAddr) {
 
 void clientEventCallback(const usb_host_client_event_msg_t* eventMsg, void* arg) {
     if (eventMsg->event == USB_HOST_CLIENT_EVENT_NEW_DEV) {
-        Serial.printf("[USB] Event NEW_DEV (adres=%u)\n", eventMsg->new_dev.address);
-        openAndConfigureDevice(eventMsg->new_dev.address);
+        g_usb.pendingDevAddr.store(eventMsg->new_dev.address);
     } else if (eventMsg->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
-        Serial.println("[USB] Drukarka odlaczona / zasilacz 24V wylaczony");
-        cleanupDevice();
+        g_usb.pendingDisconnect.store(true);
     }
 }
 
@@ -508,10 +507,6 @@ bool UsbPrinterHost::begin() {
         return false;
     }
 
-    // W ESP-IDF 5+/6+ wymuszamy wlaczenie zasilania root portu oraz zegarow USB WRAP
-    esp_err_t pwrErr = usb_host_lib_set_root_port_power(true);
-    Serial.printf("[USB] root_port_power(true) -> err=%d (%s)\n",
-                  static_cast<int>(pwrErr), esp_err_to_name(pwrErr));
     USB_WRAP.otg_conf.ahb_clk_force_on = 1;
     USB_WRAP.otg_conf.phy_clk_force_on = 1;
 
@@ -535,7 +530,16 @@ bool UsbPrinterHost::begin() {
 }
 
 void UsbPrinterHost::poll() {
-    // Obsluga odbywa sie asynchronicznie w taskach FreeRTOS
+    if (g_usb.pendingDisconnect.exchange(false)) {
+        Serial.println("[USB] Drukarka odlaczona / zasilacz 24V wylaczony");
+        cleanupDevice();
+    }
+
+    uint8_t newAddr = g_usb.pendingDevAddr.exchange(0);
+    if (newAddr != 0) {
+        Serial.printf("[USB] Event NEW_DEV (adres=%u)\n", newAddr);
+        openAndConfigureDevice(newAddr);
+    }
 }
 
 bool UsbPrinterHost::isConnected() const {

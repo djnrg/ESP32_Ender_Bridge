@@ -81,5 +81,5 @@ void loop() {
         }
     }
 
-    delay(5);
+    delay(marlinBridge.isBusyWithSdTransfer() ? 1 : 5);
 }
