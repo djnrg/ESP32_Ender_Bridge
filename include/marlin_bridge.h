@@ -18,6 +18,7 @@ enum class BridgeUploadState {
     SD_OPENING,
     SD_STREAMING,
     SD_CLOSING,
+    SD_REFRESHING,
     STARTING_PRINT
 };
 

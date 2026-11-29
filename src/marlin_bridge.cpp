@@ -270,7 +270,9 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
         if (g_marlin.sdReplayFromLine == 0) {
             g_marlin.sdResendCount = 0;
         }
-    } else if (g_marlin.uploadState == BridgeUploadState::STARTING_PRINT && gotDoneSaving) {
+    } else if ((g_marlin.uploadState == BridgeUploadState::STARTING_PRINT ||
+                g_marlin.uploadState == BridgeUploadState::SD_REFRESHING) &&
+               gotDoneSaving) {
         g_marlin.sdInFlight = 0;
         g_marlin.sdInFlightBytes = 0;
         g_marlin.sdLastActivityMs = now;
@@ -307,6 +309,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 g_marlin.sdReplayFromLine = 0;
                 g_marlin.sdInFlight = 1;
                 g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
+                g_marlin.sdOpenedFile = false;
                 g_marlin.sdLastActivityMs = now;
                 recordSdHistory(0, buf, len);
                 g_marlin.uploadState = BridgeUploadState::SD_STREAMING;
@@ -437,12 +440,29 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 g_marlin.sdLineNumber++;
                 g_marlin.sdInFlight = 1;
                 g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
+                g_marlin.sdOpenedFile = false;
                 g_marlin.sdLastActivityMs = now;
                 if (g_marlin.startPrintAfter) {
                     g_marlin.uploadState = BridgeUploadState::STARTING_PRINT;
                 } else {
-                    g_marlin.uploadState = BridgeUploadState::IDLE;
+                    g_marlin.uploadState = BridgeUploadState::SD_REFRESHING;
                 }
+            }
+            break;
+        }
+
+        case BridgeUploadState::SD_REFRESHING: {
+            if (g_marlin.sdInFlight > 0) {
+                return; // Poczekaj na ok / Done saving file po M29
+            }
+            char buf[48];
+            size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber, "M21", buf, sizeof(buf));
+            if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
+                Serial.printf("[SD] Odswiezanie listy LCD: %.*s", static_cast<int>(len), buf);
+                g_marlin.sdLineNumber++;
+                g_marlin.waitingForCmdOk = true;
+                g_marlin.cmdSentMs = now;
+                g_marlin.uploadState = BridgeUploadState::IDLE;
             }
             break;
         }

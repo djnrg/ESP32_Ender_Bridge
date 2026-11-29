@@ -1,16 +1,138 @@
 #include "octoprint_api.h"
+#include "config.h"
 
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
+#include <LittleFS.h>
+#include <Update.h>
 
 namespace {
 
 AsyncWebServer* g_server = nullptr;
 MarlinBridge* g_bridge = nullptr;
+bool g_littleFsReady = false;
 
 String g_uploadFilename;
 bool g_uploadStartPrint = false;
 bool g_uploadOk = false;
+int g_uploadHttpStatus = 500;
+String g_uploadErrMsg;
+
+portMUX_TYPE g_otaMux = portMUX_INITIALIZER_UNLOCKED;
+bool g_otaActive = false;
+bool g_externalOtaActive = false;
+bool g_otaRebootPending = false;
+uint32_t g_otaRebootAtMs = 0;
+AsyncWebServerRequest* g_otaOwner = nullptr;
+bool g_otaHadError = false;
+char g_otaError[96] = {0};
+
+bool checkOtaInProgress() {
+    bool active = false;
+    portENTER_CRITICAL(&g_otaMux);
+    active = g_otaActive || g_externalOtaActive || g_otaRebootPending;
+    portEXIT_CRITICAL(&g_otaMux);
+    return active;
+}
+
+bool checkHttpOtaInProgress() {
+    bool active = false;
+    portENTER_CRITICAL(&g_otaMux);
+    active = g_otaActive || g_otaRebootPending;
+    portEXIT_CRITICAL(&g_otaMux);
+    return active;
+}
+
+void setOtaError(const char* msg) {
+    g_otaHadError = true;
+    snprintf(g_otaError, sizeof(g_otaError), "%s", (msg != nullptr && msg[0] != '\0') ? msg : "Blad aktualizacji OTA");
+}
+
+void clearOtaOwnership(AsyncWebServerRequest* request, bool clearActiveFlag) {
+    portENTER_CRITICAL(&g_otaMux);
+    if (g_otaOwner == request) {
+        g_otaOwner = nullptr;
+        if (clearActiveFlag && !g_otaRebootPending) {
+            g_otaActive = false;
+        }
+    }
+    portEXIT_CRITICAL(&g_otaMux);
+}
+
+void handleOtaChunk(AsyncWebServerRequest* request, const uint8_t* data, size_t len, size_t index, bool final) {
+    if (index == 0) {
+        if (g_bridge->isBusyWithSdTransfer()) {
+            return;
+        }
+        bool acquired = false;
+        portENTER_CRITICAL(&g_otaMux);
+        if (!g_otaActive && !g_externalOtaActive && !g_otaRebootPending) {
+            g_otaActive = true;
+            g_otaOwner = request;
+            g_otaHadError = false;
+            g_otaError[0] = '\0';
+            acquired = true;
+        }
+        portEXIT_CRITICAL(&g_otaMux);
+
+        if (!acquired) {
+            return;
+        }
+
+        request->onDisconnect([request]() {
+            bool abortNeeded = false;
+            portENTER_CRITICAL(&g_otaMux);
+            if (g_otaOwner == request) {
+                g_otaOwner = nullptr;
+                if (!g_otaRebootPending) {
+                    g_otaActive = false;
+                    abortNeeded = true;
+                }
+            }
+            portEXIT_CRITICAL(&g_otaMux);
+            if (abortNeeded) {
+                Update.abort();
+                Serial.println("[OTA] Przerwano HTTP OTA po rozlaczeniu klienta");
+            }
+        });
+
+        Serial.println("[OTA] Start aktualizacji HTTP OTA...");
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+            setOtaError(Update.errorString());
+            Serial.printf("[OTA] Blad Update.begin: %s\n", g_otaError);
+        }
+    }
+
+    if (g_otaOwner != request) {
+        return;
+    }
+
+    if (!g_otaHadError && len > 0) {
+        if (Update.write(const_cast<uint8_t*>(data), len) != len) {
+            setOtaError(Update.errorString());
+            Serial.printf("[OTA] Blad Update.write: %s\n", g_otaError);
+            Update.abort();
+        }
+    }
+
+    if (final) {
+        if (!g_otaHadError) {
+            if (Update.end(true)) {
+                Serial.println("[OTA] HTTP OTA zakonczone pomyslnie, restart za 500 ms");
+                portENTER_CRITICAL(&g_otaMux);
+                g_otaRebootPending = true;
+                g_otaRebootAtMs = millis() + 500;
+                portEXIT_CRITICAL(&g_otaMux);
+            } else {
+                setOtaError(Update.errorString());
+                Serial.printf("[OTA] Blad Update.end: %s\n", g_otaError);
+                Update.abort();
+            }
+        } else {
+            Update.abort();
+        }
+    }
+}
 
 const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
@@ -30,7 +152,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
   .val{font-size:1.6rem;font-weight:700;margin-top:4px;}
   .sub{color:#8b949e;font-size:.85rem;}
-  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;}
   button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;font-weight:600;}
   button:hover{background:#1d4ed8;}
   button.sec{background:#30363d;}
@@ -46,6 +168,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
     <h1>ESP32-S3 &harr; Ender 3 V2 Bridge</h1>
     <span id="usbBadge" class="badge off">Sprawdzanie...</span>
     <span id="sdText" class="sub" style="margin-left:10px;"></span>
+    <div id="sysInfo" class="sub" style="margin-top:8px;"></div>
     <progress id="sdProg" value="0" max="100" style="display:none;"></progress>
   </div>
   <div class="grid">
@@ -73,6 +196,14 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
       <button onclick="sendCustom()">Wyslij</button>
     </div>
   </div>
+  <div class="card">
+    <div class="sub">Aktualizacja Firmware Wi-Fi OTA (.bin)</div>
+    <div class="row">
+      <input id="otaFile" type="file" accept=".bin">
+      <button class="sec" onclick="uploadOta()">Wgraj OTA</button>
+    </div>
+    <div id="otaStatus" class="sub" style="margin-top:8px;"></div>
+  </div>
 </div>
 <script>
 async function refresh(){
@@ -86,6 +217,8 @@ async function refresh(){
     document.getElementById('hotendTgt').innerHTML='Cel: '+d.hotendTarget.toFixed(0)+' &deg;C';
     document.getElementById('bed').innerHTML=d.bedActual.toFixed(1)+' &deg;C';
     document.getElementById('bedTgt').innerHTML='Cel: '+d.bedTarget.toFixed(0)+' &deg;C';
+    const fsMb=(d.fsFree/1048576).toFixed(2)+'/'+(d.fsTotal/1048576).toFixed(2)+' MB';
+    document.getElementById('sysInfo').textContent='FW: '+(d.fwVersion||'-')+' | LittleFS wolne: '+fsMb+' | PSRAM: '+(d.freePsram/1048576).toFixed(2)+' MB';
     const p=document.getElementById('sdProg');
     const st=document.getElementById('sdText');
     if(d.sdTotal>0 && d.sdBusy){
@@ -105,6 +238,20 @@ function sendCustom(){
   const el=document.getElementById('gcodeIn');
   if(el.value.trim()){sendCmd(el.value.trim());el.value='';}
 }
+async function uploadOta(){
+  const fi=document.getElementById('otaFile');
+  const st=document.getElementById('otaStatus');
+  if(!fi.files||!fi.files.length){st.textContent='Wybierz plik firmware.bin';return;}
+  st.textContent='Wysylanie firmware przez OTA...';
+  const fd=new FormData();
+  fd.append('file',fi.files[0]);
+  try{
+    const r=await fetch('/api/bridge/ota',{method:'POST',body:fd});
+    const j=await r.json().catch(()=>({}));
+    if(r.ok){st.textContent='OTA OK! Restart mostka...';setTimeout(refresh,4000);}
+    else{st.textContent='Blad OTA ('+r.status+'): '+(j.error||'Niepowodzenie');}
+  }catch(e){st.textContent='Blad polaczenia podczas OTA';}
+}
 refresh();
 setInterval(refresh,2000);
 </script>
@@ -114,11 +261,12 @@ setInterval(refresh,2000);
 
 } // namespace
 
-bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port) {
+bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleFsReady) {
     if (bridge == nullptr) {
         return false;
     }
     g_bridge = bridge;
+    g_littleFsReady = littleFsReady;
     g_server = new AsyncWebServer(port);
 
     // 0. GET / - panel WWW dla zakladki Device w OrcaSlicer oraz przegladarki
@@ -129,6 +277,10 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port) {
     // 0b. GET /api/bridge/status - szczegoly dla panelu WWW
     g_server->on("/api/bridge/status", HTTP_GET, [](AsyncWebServerRequest* request) {
         PrinterTemperatures t = g_bridge->getTemperatures();
+        size_t fsTotal = g_littleFsReady ? LittleFS.totalBytes() : 0;
+        size_t fsUsed = g_littleFsReady ? LittleFS.usedBytes() : 0;
+        size_t fsFree = (fsTotal >= fsUsed) ? (fsTotal - fsUsed) : 0;
+
         JsonDocument doc;
         doc["connected"] = g_bridge->isPrinterConnected();
         doc["sdBusy"] = g_bridge->isBusyWithSdTransfer();
@@ -140,10 +292,61 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port) {
         doc["bedActual"] = t.bedActual;
         doc["bedTarget"] = t.bedTarget;
         doc["freePsram"] = ESP.getFreePsram();
+        doc["fsTotal"] = fsTotal;
+        doc["fsFree"] = fsFree;
+        doc["fwVersion"] = BridgeConfig::FW_VERSION;
         String out;
         serializeJson(doc, out);
         request->send(200, "application/json", out);
     });
+
+    // 0c. POST /api/bridge/ota - aktualizacja firmware przez HTTP (multipart lub raw .bin)
+    g_server->on(
+        "/api/bridge/ota",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            if (g_otaOwner != request) {
+                bool busy = checkOtaInProgress() || g_bridge->isBusyWithSdTransfer();
+                if (!busy && request->contentLength() == 0) {
+                    request->send(400, "application/json", "{\"error\":\"Brak pliku firmware\"}");
+                } else {
+                    request->send(409, "application/json", "{\"error\":\"Trwa transfer SD lub inna aktualizacja OTA\"}");
+                }
+                return;
+            }
+
+            if (g_otaHadError) {
+                String err = g_otaError;
+                clearOtaOwnership(request, true);
+                JsonDocument doc;
+                doc["error"] = err;
+                String out;
+                serializeJson(doc, out);
+                request->send(500, "application/json", out);
+                return;
+            }
+
+            if (g_otaRebootPending) {
+                clearOtaOwnership(request, false);
+                AsyncWebServerResponse* resp = request->beginResponse(
+                    200, "application/json", "{\"ok\":true,\"message\":\"OTA zakonczone, restart za 500 ms\"}");
+                resp->addHeader("Connection", "close");
+                request->send(resp);
+                return;
+            }
+
+            Update.abort();
+            clearOtaOwnership(request, true);
+            request->send(400, "application/json", "{\"error\":\"Niekompletny upload OTA\"}");
+        },
+        [](AsyncWebServerRequest* request, String filename, size_t index, uint8_t* data, size_t len, bool final) {
+            (void)filename;
+            handleOtaChunk(request, data, len, index, final);
+        },
+        [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
+            bool final = (total > 0) && (index + len >= total);
+            handleOtaChunk(request, data, len, index, final);
+        });
 
     // 1. GET /api/version - test polaczenia w OrcaSlicer
     g_server->on("/api/version", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -253,9 +456,11 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port) {
         HTTP_POST,
         [](AsyncWebServerRequest* request) {
             if (!g_uploadOk) {
-                String errMsg = g_bridge->getLastError();
-                if (errMsg.length() == 0) errMsg = "Upload failed";
-                request->send(500, "application/json", "{\"error\":\"" + errMsg + "\"}");
+                JsonDocument doc;
+                doc["error"] = g_uploadErrMsg.length() > 0 ? g_uploadErrMsg : "Upload failed";
+                String out;
+                serializeJson(doc, out);
+                request->send(g_uploadHttpStatus, "application/json", out);
                 return;
             }
 
@@ -272,23 +477,38 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port) {
             if (index == 0) {
                 g_uploadFilename = filename;
                 g_uploadStartPrint = false;
+                g_uploadHttpStatus = 500;
+                g_uploadErrMsg = "";
+                if (checkOtaInProgress() || g_bridge->isBusyWithSdTransfer()) {
+                    g_uploadOk = false;
+                    g_uploadHttpStatus = 409;
+                    g_uploadErrMsg = "Trwa aktualizacja OTA lub inny transfer SD";
+                    return;
+                }
                 if (request->hasParam("print", true)) {
                     String p = request->getParam("print", true)->value();
                     g_uploadStartPrint = (p == "true" || p == "1");
                 }
                 g_uploadOk = g_bridge->beginHttpUpload(filename, request->contentLength(), g_uploadStartPrint);
+                if (!g_uploadOk) {
+                    g_uploadErrMsg = g_bridge->getLastError();
+                }
             }
 
             if (g_uploadOk && len > 0) {
                 if (!g_bridge->writeHttpUploadChunk(data, len)) {
                     g_uploadOk = false;
+                    g_uploadErrMsg = g_bridge->getLastError();
                 }
             }
 
             if (final) {
                 if (g_uploadOk) {
                     g_uploadOk = g_bridge->finishHttpUpload();
-                } else {
+                    if (!g_uploadOk) {
+                        g_uploadErrMsg = g_bridge->getLastError();
+                    }
+                } else if (g_uploadHttpStatus != 409) {
                     g_bridge->abortHttpUpload();
                 }
             }
@@ -302,4 +522,47 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port) {
     g_server->begin();
     Serial.printf("[HTTP] Serwer OctoPrint API uruchomiony na porcie %u\n", port);
     return true;
+}
+
+void OctoPrintApiServer::update() {
+    bool doReboot = false;
+    portENTER_CRITICAL(&g_otaMux);
+    if (g_otaRebootPending && static_cast<int32_t>(millis() - g_otaRebootAtMs) >= 0) {
+        doReboot = true;
+    }
+    portEXIT_CRITICAL(&g_otaMux);
+
+    if (doReboot) {
+        Serial.println("[OTA] Restartowanie ESP32-S3...");
+        Serial.flush();
+        ESP.restart();
+    }
+}
+
+bool OctoPrintApiServer::isOtaInProgress() const {
+    return checkOtaInProgress();
+}
+
+bool OctoPrintApiServer::isHttpOtaInProgress() const {
+    return checkHttpOtaInProgress();
+}
+
+bool OctoPrintApiServer::tryBeginExternalOta() {
+    if (g_bridge != nullptr && g_bridge->isBusyWithSdTransfer()) {
+        return false;
+    }
+    bool acquired = false;
+    portENTER_CRITICAL(&g_otaMux);
+    if (!g_otaActive && !g_externalOtaActive && !g_otaRebootPending) {
+        g_externalOtaActive = true;
+        acquired = true;
+    }
+    portEXIT_CRITICAL(&g_otaMux);
+    return acquired;
+}
+
+void OctoPrintApiServer::endExternalOta() {
+    portENTER_CRITICAL(&g_otaMux);
+    g_externalOtaActive = false;
+    portEXIT_CRITICAL(&g_otaMux);
 }

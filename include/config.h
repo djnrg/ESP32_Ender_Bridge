@@ -3,6 +3,9 @@
 #include <cstdint>
 
 namespace BridgeConfig {
+    // Wersja firmware mostka
+    constexpr const char* FW_VERSION = "1.1.1-etap1";
+
     // Port diagnostyczny UART (logi przez Serial)
     constexpr uint32_t DEBUG_SERIAL_BAUD = 115200;
 
