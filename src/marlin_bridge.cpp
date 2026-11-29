@@ -10,8 +10,10 @@ namespace {
 
 constexpr size_t MAX_PSRAM_GCODE_BYTES = 6 * 1024 * 1024; // 6 MB z 8 MB PSRAM
 constexpr size_t CMD_QUEUE_MAX = 32;
-constexpr uint8_t SD_MAX_IN_FLIGHT = 2; // Bezpieczne okno dla 128B bufora RX Marlina
-constexpr size_t SD_HISTORY_SLOTS = 8;
+constexpr uint8_t SD_MAX_IN_FLIGHT_LINES = 3;   // Maks. liczba linii w oknie
+constexpr uint16_t SD_MAX_IN_FLIGHT_BYTES = 56; // Bezpieczny limit nawet dla 64B/128B bufora RX Marlina podczas zapisu SD
+constexpr size_t SD_TX_BATCH_MAX = 240;         // Maks. rozmiar paczki USB sendRaw()
+constexpr size_t SD_HISTORY_SLOTS = 16;
 
 struct SentSdLine {
     uint32_t lineNum = 0;
@@ -43,12 +45,15 @@ struct MarlinState {
 
     // Stan pipeliningu SD (zero alokacji String na linii)
     uint8_t sdInFlight = 0;
+    uint16_t sdInFlightBytes = 0;
+    uint32_t sdAckedLine = 0;
     uint32_t sdLastActivityMs = 0;
     uint32_t sdLineNumber = 0;
     bool sdOpenedFile = false;
     uint8_t sdResendCount = 0;
     SentSdLine sdHistory[SD_HISTORY_SLOTS];
     uint32_t sdReplayFromLine = 0; // != 0 oznacza koniecznosc doslania z historii po Resend
+    uint32_t sdResendWaitUntilMs = 0; // Chwila na oproznienie bufora RX Marlina po Resend
     String lastError;
 };
 
@@ -205,6 +210,7 @@ void abortSdTransferCleanly() {
     g_marlin.sdOpenedFile = false;
     g_marlin.uploadState = BridgeUploadState::IDLE;
     g_marlin.sdInFlight = 0;
+    g_marlin.sdInFlightBytes = 0;
 }
 
 void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving, uint32_t resendLineNum) {
@@ -212,6 +218,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
         g_marlin.lastError = "Utracono polaczenie USB podczas zapisu na SD";
         g_marlin.uploadState = BridgeUploadState::IDLE;
         g_marlin.sdInFlight = 0;
+        g_marlin.sdInFlightBytes = 0;
         return;
     }
 
@@ -221,6 +228,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
         g_marlin.sdOpenedFile = false;
         g_marlin.uploadState = BridgeUploadState::IDLE;
         g_marlin.sdInFlight = 0;
+        g_marlin.sdInFlightBytes = 0;
         return;
     }
 
@@ -233,17 +241,30 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
             abortSdTransferCleanly();
             return;
         }
-        g_marlin.sdResendCount++;
+        // Jesli juz czekamy na oproznienie bufora po tym samym Resend, nie nabijaj licznika ponownie
+        if (g_marlin.sdReplayFromLine != resendLineNum || now >= g_marlin.sdResendWaitUntilMs) {
+            g_marlin.sdResendCount++;
+        }
         g_marlin.sdInFlight = 0;
+        g_marlin.sdInFlightBytes = 0;
+        g_marlin.sdAckedLine = resendLineNum;
         g_marlin.sdReplayFromLine = resendLineNum;
+        g_marlin.sdResendWaitUntilMs = now + 20;
         g_marlin.sdLastActivityMs = now;
+        return;
     }
 
     if (okCount > 0) {
-        if (okCount >= g_marlin.sdInFlight) {
-            g_marlin.sdInFlight = 0;
-        } else {
-            g_marlin.sdInFlight -= static_cast<uint8_t>(okCount);
+        while (okCount > 0 && g_marlin.sdInFlight > 0) {
+            const SentSdLine* acked = findSdHistory(g_marlin.sdAckedLine);
+            if (acked != nullptr && g_marlin.sdInFlightBytes >= acked->len) {
+                g_marlin.sdInFlightBytes -= acked->len;
+            } else if (g_marlin.sdInFlight == 1) {
+                g_marlin.sdInFlightBytes = 0;
+            }
+            g_marlin.sdAckedLine++;
+            g_marlin.sdInFlight--;
+            okCount--;
         }
         g_marlin.sdLastActivityMs = now;
         if (g_marlin.sdReplayFromLine == 0) {
@@ -251,6 +272,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
         }
     } else if (g_marlin.uploadState == BridgeUploadState::STARTING_PRINT && gotDoneSaving) {
         g_marlin.sdInFlight = 0;
+        g_marlin.sdInFlightBytes = 0;
         g_marlin.sdLastActivityMs = now;
     }
 
@@ -279,10 +301,12 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
             if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
                 Serial.printf("[SD] %.*s", static_cast<int>(len), buf);
                 g_marlin.sdLineNumber = 1;
+                g_marlin.sdAckedLine = 0;
                 g_marlin.sdOpenedFile = false;
                 g_marlin.sdResendCount = 0;
                 g_marlin.sdReplayFromLine = 0;
                 g_marlin.sdInFlight = 1;
+                g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
                 g_marlin.sdLastActivityMs = now;
                 recordSdHistory(0, buf, len);
                 g_marlin.uploadState = BridgeUploadState::SD_STREAMING;
@@ -302,60 +326,95 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
                     Serial.printf("[SD] %.*s", static_cast<int>(len), buf);
                     recordSdHistory(g_marlin.sdLineNumber, buf, len);
+                    g_marlin.sdAckedLine = g_marlin.sdLineNumber;
                     g_marlin.sdLineNumber++;
                     g_marlin.sdOpenedFile = true;
                     g_marlin.sdInFlight = 1;
+                    g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
                     g_marlin.sdLastActivityMs = now;
                 }
                 break;
             }
 
-            // Najpierw ewentualny replay linii po Resend
-            while (g_marlin.sdReplayFromLine > 0 && g_marlin.sdInFlight < SD_MAX_IN_FLIGHT) {
-                if (g_marlin.sdReplayFromLine >= g_marlin.sdLineNumber) {
-                    g_marlin.sdReplayFromLine = 0;
-                    break;
-                }
-                const SentSdLine* hist = findSdHistory(g_marlin.sdReplayFromLine);
-                if (hist == nullptr) {
-                    g_marlin.lastError = "Brak linii w historii do Resend";
-                    abortSdTransferCleanly();
+            // Najpierw ewentualny replay linii po Resend (pojedynczo po odczekaniu na oproznienie RX Marlina)
+            if (g_marlin.sdReplayFromLine > 0) {
+                if (now < g_marlin.sdResendWaitUntilMs || g_marlin.sdInFlight > 0) {
                     return;
                 }
-                if (g_marlin.usb->sendRaw(hist->formatted, hist->len)) {
-                    g_marlin.sdInFlight++;
-                    g_marlin.sdReplayFromLine++;
-                    g_marlin.sdLastActivityMs = now;
+                if (g_marlin.sdReplayFromLine >= g_marlin.sdLineNumber) {
+                    g_marlin.sdReplayFromLine = 0;
                 } else {
+                    const SentSdLine* hist = findSdHistory(g_marlin.sdReplayFromLine);
+                    if (hist == nullptr) {
+                        g_marlin.lastError = "Brak linii w historii do Resend";
+                        abortSdTransferCleanly();
+                        return;
+                    }
+                    if (g_marlin.usb->sendRaw(hist->formatted, hist->len)) {
+                        g_marlin.sdInFlight = 1;
+                        g_marlin.sdInFlightBytes = hist->len;
+                        g_marlin.sdReplayFromLine++;
+                        g_marlin.sdLastActivityMs = now;
+                        if (g_marlin.sdReplayFromLine >= g_marlin.sdLineNumber) {
+                            g_marlin.sdReplayFromLine = 0;
+                        }
+                    }
                     return;
                 }
             }
 
-            // Wysylamy pojedyncze linie az do wypelnienia okna SD_MAX_IN_FLIGHT (bez przepełniania bufora RX Marlina)
+            // Pakujemy wiele krotkich linii do jednej paczki USB w ramach okna bajtowego (bez przepelniania RX Marlina)
             bool eof = false;
-            while (g_marlin.sdInFlight < SD_MAX_IN_FLIGHT && g_marlin.sdReplayFromLine == 0) {
-                char rawCmd[84];
-                size_t rawLen = 0;
-                if (!extractNextGcodeLineBuf(rawCmd, sizeof(rawCmd), rawLen)) {
-                    eof = true;
-                    break;
+            if (g_marlin.sdReplayFromLine == 0 &&
+                g_marlin.sdInFlight < SD_MAX_IN_FLIGHT_LINES &&
+                g_marlin.sdInFlightBytes < SD_MAX_IN_FLIGHT_BYTES) {
+                char batchBuf[SD_TX_BATCH_MAX];
+                size_t batchLen = 0;
+                uint8_t batchLines = 0;
+                uint32_t firstBatchLine = g_marlin.sdLineNumber;
+
+                while ((g_marlin.sdInFlight + batchLines) < SD_MAX_IN_FLIGHT_LINES &&
+                       (g_marlin.sdInFlightBytes + batchLen) < SD_MAX_IN_FLIGHT_BYTES) {
+                    size_t prevOffset = g_marlin.streamOffset;
+                    char rawCmd[84];
+                    size_t rawLen = 0;
+                    if (!extractNextGcodeLineBuf(rawCmd, sizeof(rawCmd), rawLen)) {
+                        eof = true;
+                        break;
+                    }
+
+                    char formatted[112];
+                    uint32_t lineNo = firstBatchLine + batchLines;
+                    size_t fmtLen = formatMarlinLineBuf(lineNo, rawCmd, formatted, sizeof(formatted));
+                    if (fmtLen == 0) {
+                        continue;
+                    }
+
+                    if (batchLines > 0 &&
+                        (batchLen + fmtLen > SD_TX_BATCH_MAX ||
+                         g_marlin.sdInFlightBytes + batchLen + fmtLen > SD_MAX_IN_FLIGHT_BYTES)) {
+                        // Cofnij offset i wyslij zebrana paczke natychmiast
+                        g_marlin.streamOffset = prevOffset;
+                        break;
+                    }
+
+                    recordSdHistory(lineNo, formatted, fmtLen);
+                    memcpy(batchBuf + batchLen, formatted, fmtLen);
+                    batchLen += fmtLen;
+                    batchLines++;
                 }
 
-                char formatted[112];
-                size_t fmtLen = formatMarlinLineBuf(g_marlin.sdLineNumber, rawCmd, formatted, sizeof(formatted));
-                if (fmtLen == 0) {
-                    continue;
-                }
-
-                recordSdHistory(g_marlin.sdLineNumber, formatted, fmtLen);
-                if (g_marlin.usb->sendRaw(formatted, fmtLen)) {
-                    g_marlin.sdLineNumber++;
-                    g_marlin.sdInFlight++;
-                    g_marlin.sdLastActivityMs = now;
-                } else {
-                    g_marlin.sdLineNumber++;
-                    g_marlin.sdReplayFromLine = g_marlin.sdLineNumber - 1;
-                    return;
+                if (batchLen > 0) {
+                    if (g_marlin.usb->sendRaw(batchBuf, batchLen)) {
+                        g_marlin.sdLineNumber += batchLines;
+                        g_marlin.sdInFlight += batchLines;
+                        g_marlin.sdInFlightBytes += static_cast<uint16_t>(batchLen);
+                        g_marlin.sdLastActivityMs = now;
+                    } else {
+                        g_marlin.sdLineNumber += batchLines;
+                        g_marlin.sdReplayFromLine = firstBatchLine;
+                        return;
+                    }
                 }
             }
 
@@ -374,8 +433,10 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
             if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
                 Serial.printf("[SD] %.*s", static_cast<int>(len), buf);
                 recordSdHistory(g_marlin.sdLineNumber, buf, len);
+                g_marlin.sdAckedLine = g_marlin.sdLineNumber;
                 g_marlin.sdLineNumber++;
                 g_marlin.sdInFlight = 1;
+                g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
                 g_marlin.sdLastActivityMs = now;
                 if (g_marlin.startPrintAfter) {
                     g_marlin.uploadState = BridgeUploadState::STARTING_PRINT;
@@ -482,6 +543,7 @@ void MarlinBridge::update() {
             g_marlin.uploadState != BridgeUploadState::RECEIVING_HTTP) {
             g_marlin.uploadState = BridgeUploadState::IDLE;
             g_marlin.sdInFlight = 0;
+            g_marlin.sdInFlightBytes = 0;
         }
         g_marlin.waitingForCmdOk = false;
         return;
@@ -610,6 +672,7 @@ bool MarlinBridge::beginHttpUpload(const String& filename, size_t expectedSize, 
     g_marlin.streamOffset = 0;
     g_marlin.lastError = "";
     g_marlin.sdInFlight = 0;
+    g_marlin.sdInFlightBytes = 0;
     g_marlin.sdReplayFromLine = 0;
     g_marlin.uploadState = BridgeUploadState::RECEIVING_HTTP;
     Serial.printf("[SD] Rozpoczeto odbior pliku: %s (print=%d)\n",
@@ -639,6 +702,7 @@ bool MarlinBridge::finishHttpUpload() {
                   static_cast<unsigned int>(g_marlin.uploadLen));
     g_marlin.streamOffset = 0;
     g_marlin.sdInFlight = 0;
+    g_marlin.sdInFlightBytes = 0;
     g_marlin.sdReplayFromLine = 0;
     g_marlin.uploadState = BridgeUploadState::SD_OPENING;
     return true;

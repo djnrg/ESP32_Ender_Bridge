@@ -200,17 +200,30 @@ bool configureSerialChip() {
     vTaskDelay(pdMS_TO_TICKS(50));
 
     if (g_usb.chipType == ChipType::CH340) {
-        // Sekwencja inicjalizacji CH340/CH341 dla 115200 baud, 8N1
+        // Obliczanie dzielnika i preskalera CH340/CH341 (wg sterownika ch341)
+        uint32_t baud = BridgeConfig::PRINTER_USB_BAUD;
+        uint32_t factor = (baud > 0) ? (1532620800UL / baud) : 0;
+        uint8_t divisor = 3;
+        while ((factor > 0xFFF0) && divisor > 0) {
+            factor >>= 3;
+            divisor--;
+        }
+        factor = 0x10000 - factor;
+        uint16_t regValA = static_cast<uint16_t>((factor & 0xFF00) | divisor | 0x0080);
+        uint16_t regValB = static_cast<uint16_t>(factor & 0x00FF);
+
         sendControlOut(0x40, 0xA1, 0x0000, 0x0000);           // CH341_REQ_SERIAL_INIT
-        esp_err_t errBaud = sendControlOut(0x40, 0x9A, 0x1312, 0xCC83); // Divisor + Prescaler dla 115200 baud
+        esp_err_t errBaud = sendControlOut(0x40, 0x9A, 0x1312, regValA); // Divisor + Prescaler
+        sendControlOut(0x40, 0x9A, 0x0F2C, regValB);          // Fine-tune dzielnika
         esp_err_t errLcr  = sendControlOut(0x40, 0x9A, 0x2518, 0x00C3); // LCR: 8N1, enable RX/TX
         sendControlOut(0x40, 0xA4, 0x00DF, 0x0000);           // DTR + RTS active (opcjonalne)
         if (errBaud != ESP_OK || errLcr != ESP_OK) {
-            Serial.printf("[USB] Ostrzezenie: blad konfiguracji CH340 (baud=%d, lcr=%d)\n",
-                          static_cast<int>(errBaud), static_cast<int>(errLcr));
+            Serial.printf("[USB] Ostrzezenie: blad konfiguracji CH340 (baud=%lu, errBaud=%d, lcr=%d)\n",
+                          static_cast<unsigned long>(baud), static_cast<int>(errBaud), static_cast<int>(errLcr));
             return false;
         }
-        Serial.println("[USB] Skonfigurowano CH340G: 115200 8N1");
+        Serial.printf("[USB] Skonfigurowano CH340G: %lu 8N1 (A=0x%04X, B=0x%04X)\n",
+                      static_cast<unsigned long>(baud), regValA, regValB);
         return true;
     }
 
