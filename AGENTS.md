@@ -8,7 +8,7 @@ This document defines the architecture, hardware constraints, verified machine c
 
 - **Goal:** Autonomous Wi-Fi ↔ USB OTG Host bridge on **ESP32-S3-N16R8** allowing **OrcaSlicer 2.5.2** (macOS, both native OctoPrint upload/print and the planned Python `MRiscoC Panel` plugin) and a minimal built-in web dashboard (`GET /`) to control and print to a **Creality Ender 3 V2** (**BLTouch + Dual-Z + MRiscoC** `Ender3V2-422-BLTUBL-MPC` @ **250000 baud**; `115200` for stock Marlin) over a single asynchronous HTTP REST API on port `80`.
 - **Architecture Principle:** Keep the ESP32-S3 firmware as a lightweight, deterministic communication and SD-spooling bridge. Heavy UI, `M420 V`/`M503` parsing, and calibration workflows live in the **OrcaSlicer 2.5.2 Python plugin** (`orca_plugin/`), while the 16 MB Flash is reserved for dual-slot OTA (`2 x 2 MB`) and LittleFS spooling (`~11.875 MB`) for G-code files `> 6 MB`.
-- **Active Roadmap Entry Point:** **Stages 0–1 are complete** (verified on hardware). Next up is **Stage 2** in [Plan_Wdrozenia_ESP32_S3_Ender3.md](file:///Users/macmini/Documents/PlatformIO/Projects/ESP32_Ender_Bridge/Plan_Wdrozenia_ESP32_S3_Ender3.md) (Stages 2–6 are pending).
+- **Active Roadmap Entry Point:** **Stages 0–2 are complete** (verified on hardware). Next up is **Stage 3** in [Plan_Wdrozenia_ESP32_S3_Ender3.md](file:///Users/macmini/Documents/PlatformIO/Projects/ESP32_Ender_Bridge/Plan_Wdrozenia_ESP32_S3_Ender3.md) (Stages 3–6 are pending).
 
 ---
 
@@ -51,16 +51,16 @@ Do not violate these rules when modifying firmware, `platformio.ini`, or tooling
 ├── scripts/
 │   └── ota_auth.py                      # Post-script injecting --auth from include/secrets.h for espota
 ├── include/
-│   ├── config.h                         # FW_VERSION (1.1.2-etap1), baud rates, polling, timeouts, PSRAM
+│   ├── config.h                         # FW_VERSION (1.2.0-etap2), baud rates, polling, timeouts (10s/180s), PSRAM
 │   ├── secrets.h.example                # Template for WIFI_SSID, WIFI_PASS, OCTOPRINT_API_KEY, OTA_PASSWORD
 │   ├── usb_printer_host.h               # UsbPrinterHost interface
-│   ├── marlin_bridge.h                  # MarlinBridge, PrinterTemperatures, BridgeTelemetry, BridgeUploadState
+│   ├── marlin_bridge.h                  # MarlinBridge, ConsoleEntry, BridgeExecSnapshot, ExecEnqueueStatus, BridgeUploadState
 │   └── octoprint_api.h                  # OctoPrintApiServer interface (REST + OTA lock)
 └── src/
     ├── main.cpp                         # LittleFS mount, Wi-Fi STA, mDNS (ender3v2.local), ArduinoOTA, loop()
     ├── usb_printer_host.cpp             # ESP-IDF usb_host driver (Core 0), CH340G/CP210x/CDC-ACM
-    ├── marlin_bridge.cpp                # 6MB PSRAM buffer, LFN .gcode naming, M105 polling, M28/M29 + M21
-    └── octoprint_api.cpp                # AsyncWebServer (:80) OctoPrint API, telemetry, HTTP OTA & web UI
+    ├── marlin_bridge.cpp                # 6MB PSRAM buffer, 128-slot console, 16x16KB exec pool, busy:/180s, M28/M29 + M21
+    └── octoprint_api.cpp                # AsyncWebServer (:80) OctoPrint API, /api/bridge/{status,exec,console,ota} & web UI
 ```
 
 ### Planned File Additions
@@ -69,9 +69,9 @@ Do not violate these rules when modifying firmware, `platformio.ini`, or tooling
 ### Key Invariants (Do Not Break)
 - **USB Host (`src/usb_printer_host.cpp`):** `usbDaemonTask` and `usbClientTask` run pinned to **Core 0** (`stack=6144`, `prio=5`) with `USB_WRAP.otg_conf` clocks forced on. Do not alter the Core 0 isolation or USB driver during Stages 2–6.
 - **SD Streaming Window (`src/marlin_bridge.cpp`):** `SD_MAX_IN_FLIGHT_BYTES = 56`, `SD_MAX_IN_FLIGHT_LINES = 3`, `SD_TX_BATCH_MAX = 240`, `SD_HISTORY_SLOTS = 16`, and 20 ms `Resend:` RX drain delay are tuned for Marlin's 64B/128B serial RX buffer during SD writes. **Do not increase window limits without hardware re-verification.** `sanitizeSdFilename()` produces safe ASCII LFN `.gcode` names (`LFN_WRITE:1`, max 36 base chars, preserving `.gco` for `C10 ` scripts). After `M29` finishes when `print=0`, `BridgeUploadState::SD_REFRESHING` waits for `Done saving file.`/`ok` and sends `M21` so MRiscoC refreshes the LCD SD file menu.
-- **Existing Endpoints (`src/octoprint_api.cpp`):** Keep `GET /` (`DASHBOARD_HTML` ~4–5 KB in `PROGMEM`, includes HTTP OTA form), `GET /api/version`, `GET /api/printer`, `GET /api/job`, `POST /api/printer/command`, `POST /api/files/local`, `GET /api/bridge/status` (includes `fsTotal`, `fsFree`, `fwVersion`, `wifiRssi`, `uptimeMs`, `resendTotal`, `lastResendCount`, `lastTransferBytes`, `lastTransferMs`, `lastTransferKbps`), and `POST /api/bridge/ota` (`<Update.h>`, `409` during SD transfer or active OTA) working across every stage.
+- **Existing Endpoints (`src/octoprint_api.cpp`):** Keep `GET /` (`DASHBOARD_HTML` ~4–5 KB in `PROGMEM`, includes HTTP OTA form), `GET /api/version`, `GET /api/printer`, `GET /api/job`, `POST /api/printer/command` (`409` during SD transfer or OTA), `POST /api/files/local`, `GET /api/bridge/status` (includes `fsTotal`, `fsFree`, `fwVersion`, `wifiRssi`, `uptimeMs`, `resendTotal`, `lastResendCount`, `lastTransferBytes`, `lastTransferMs`, `lastTransferKbps`), `POST /api/bridge/ota` (`<Update.h>`, `409` during SD transfer or active OTA), `POST` / `GET /api/bridge/exec` (async queued command execution with `16 x 16 KB` PSRAM response pool until `ok` / `Error:`, `409` during SD transfer or OTA), and `GET` / `POST /api/bridge/console` (`128`-slot PSRAM ring buffer with `?since=N` and default cyclic `M105`/`ok T:...` filter) working across every stage.
+- **Command Execution & Console Invariants (`src/marlin_bridge.cpp`):** Unified 32-entry FIFO `cmdQueue`; `busy: processing` / `busy: paused` resets inactivity timer, long commands (`G28`/`G29`/`C35`/`G27`/`M48`/`M109`/`M190`/`M303`/`M306`/`M400`) run with a `180 s` timeout (`MARLIN_LONG_CMD_TIMEOUT_MS`), and `M105` polling pauses while `waitingForCmdOk` is active.
 - **Planned HTTP Endpoints (Non-Blocking on `ESPAsyncWebServer` `:80`):**
-  - **Stage 2:** `POST` / `GET /api/bridge/exec` (transactional multiline capture until `ok` / `Error:`), `GET /api/bridge/console?since=N` (128-slot PSRAM ring buffer); return `409 Conflict` on `/api/bridge/exec` and `/api/printer/command` while `uploadState != IDLE`.
   - **Stage 4:** Add emergency `C35` and `C108` buttons to `DASHBOARD_HTML`.
   - **Stage 5:** `GET /api/files` & `GET /api/bridge/sd/files` (`M20 L` / `M20`), `POST /api/bridge/sd/print` (`M23` + `M24`), `POST /api/bridge/sd/cancel` (`M524`), `DELETE /api/files/local/<name>` (`M30`); extend `POST /api/files/local` to route `≤ 6 MB` to PSRAM and `> 6 MB` to LittleFS (`/spool.gcode`).
 
@@ -135,7 +135,7 @@ pio device monitor -b 115200
 
 - **[DONE] Stage 0 — MRiscoC Hardware Diagnostics:** Confirmed `Ender3V2-422-BLTUBL-MPC` (UBL + MPC + `BINARY_FILE_TRANSFER:1` + `PROUI_AML:1` + `EXTENDED_M20:1`), verified `M115`/`M503`/`M420 V`/`G28`/`C35`/`C108` behavior, and saved `diagnostics/etap0_mriscoc_diagnostics.md` + `diagnostics/backup_eeprom_c10.gco`.
 - **[DONE] Stage 1 — 16 MB Partition Table & Wi-Fi OTA:** Added `partitions_16mb_littlefs.csv` (`2 x 2 MB` OTA + `~11.875 MB` LittleFS), `LittleFS.begin(true)`, `ArduinoOTA` + `scripts/ota_auth.py`, `POST /api/bridge/ota`, `[env:esp32s3_n16r8_ota]`, `fsTotal`/`fsFree`/`fwVersion` in `/api/bridge/status`, OTA form in `DASHBOARD_HTML`, and `M21` LCD SD refresh (`SD_REFRESHING`) after `print=0` uploads.
-- **Stage 2 — Multiline Command Engine & Console (`MarlinBridge`):** Handle `busy: processing` / `busy: paused` (reset timeout, up to 180s for `G28`/`G29`/`C35`/`G27`/`M48`/`M109`/`M190`, pause `M105` during busy), 128-entry PSRAM console ring buffer (`GET /api/bridge/console?since=N`), and async command transactions (`POST` / `GET /api/bridge/exec`), returning `409` during SD transfer.
+- **[DONE] Stage 2 — Multiline Command Engine & Console (`MarlinBridge`):** Implemented `busy: processing` / `busy: paused` timeout reset (`180 s` cap for `G28`/`G29`/`C35`/`G27`/`M48`/`M109`/`M190`/`M303`/`M306`/`M400` with `M105` paused), `128`-entry PSRAM console ring buffer (`GET` / `POST /api/bridge/console` with default cyclic `M105` filter), `16 x 16 KB` PSRAM async transaction pool (`POST` / `GET /api/bridge/exec`), and `409 Conflict` guards during SD transfer/OTA (`1.2.0-etap2`, verified via OTA + live hardware tests).
 - **Stage 3 — OrcaSlicer 2.5.2 Plugin v1.0 (`MRiscoC Panel`):** HTTP client (`http://ender3v2.local` / IP), live telemetry, filament presets (PLA `205/60`, PETG `235/80`, PCTG `255/85`, TPU-87A `225/50`, Cooldown `0/0`), quick actions (`G28`, `M84`, `M115`, `C108`), G/M/T/C console, and `ScriptPluginCapabilityBase` quick action.
 - **Stage 4 — MRiscoC Calibration Tools in Plugin (+ Web `C35`/`C108`):** `<canvas>` mesh heatmap (`M420 V` UBL parser) + `C29`, BLTouch `M48` + `M851`/`C851` (with `F`/`S`/`M`), step-by-step `C35` tramming wizard (LCD instruction + `C108`), `M503`-populated `C100–C102` (optional `Z` on `C100`) / `C125` + `G27 P2` configurator, `C10 ` backup export, explicit `M500`, and emergency `C35`/`C108` buttons in `DASHBOARD_HTML`.
 - **Stage 5 — Printer SD Management & Hybrid PSRAM/LittleFS Spooler:** Add `M20`/`M23`/`M24`/`M30`/`M524` endpoints (`/api/files`, `/api/bridge/sd/*`, `DELETE /api/files/local/<name>`) + plugin SD file table, and `GcodeSource` abstraction routing `≤ 6 MB` to PSRAM and `> 6 MB` to `/spool.gcode` in LittleFS with a 4 KB static read-ahead buffer.

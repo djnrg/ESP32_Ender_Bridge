@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "config.h"
 #include "usb_printer_host.h"
 
 struct PrinterTemperatures {
@@ -30,8 +31,50 @@ enum class BridgeUploadState {
     STARTING_PRINT
 };
 
+enum class ConsoleDir : uint8_t {
+    TX = 0,
+    RX = 1,
+    INFO = 2
+};
+
+struct ConsoleEntry {
+    uint32_t seq = 0;
+    uint32_t tsMs = 0;
+    ConsoleDir dir = ConsoleDir::RX;
+    char text[BridgeConfig::CONSOLE_LINE_MAX] = {0};
+};
+
+enum class BridgeExecState : uint8_t {
+    QUEUED = 0,
+    RUNNING = 1,
+    DONE = 2,
+    ERROR = 3,
+    TIMEOUT = 4
+};
+
+enum class ExecEnqueueStatus : uint8_t {
+    OK = 0,
+    BUSY_SD_TRANSFER = 1,
+    PRINTER_OFFLINE = 2,
+    INVALID_COMMAND = 3,
+    QUEUE_FULL = 4
+};
+
+struct BridgeExecSnapshot {
+    bool found = false;
+    uint32_t id = 0;
+    BridgeExecState state = BridgeExecState::QUEUED;
+    char command[128] = {0};
+    char error[128] = {0};
+    uint32_t createdMs = 0;
+    uint32_t startedMs = 0;
+    uint32_t finishedMs = 0;
+    bool truncated = false;
+    String output;
+};
+
 /**
- * @brief Warstwa protokolu Marlina (M105, kolejkowanie komend, kontrola "ok", M28/M29 w PSRAM).
+ * @brief Warstwa protokolu Marlina (M105, kolejkowanie komend, kontrola "ok", konsola PSRAM, exec, M28/M29).
  */
 class MarlinBridge {
 public:
@@ -39,6 +82,19 @@ public:
     void update();
 
     bool enqueueCommand(const String& gcode);
+    ExecEnqueueStatus enqueueExec(const String& gcode, uint32_t& outId, uint32_t customTimeoutMs = 0);
+    bool getExecSnapshot(uint32_t id, BridgeExecSnapshot& out) const;
+
+    size_t copyConsoleSince(uint32_t sinceSeq,
+                            ConsoleEntry* outEntries,
+                            size_t maxEntries,
+                            uint32_t& outLastSeq,
+                            uint32_t& outOldestSeq,
+                            bool& outTruncated,
+                            bool& outFilterTemp) const;
+    void setConsoleFilterTemp(bool enabled);
+    bool isConsoleFilterTemp() const;
+
     PrinterTemperatures getTemperatures() const;
     BridgeTelemetry getTelemetry() const;
     bool isPrinterConnected() const;

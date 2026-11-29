@@ -7,6 +7,8 @@
 #include <Update.h>
 #include <WiFi.h>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -134,6 +136,97 @@ void handleOtaChunk(AsyncWebServerRequest* request, const uint8_t* data, size_t 
             Update.abort();
         }
     }
+}
+
+const char* execStateName(BridgeExecState state) {
+    switch (state) {
+        case BridgeExecState::QUEUED:  return "queued";
+        case BridgeExecState::RUNNING: return "running";
+        case BridgeExecState::DONE:    return "done";
+        case BridgeExecState::ERROR:   return "error";
+        case BridgeExecState::TIMEOUT: return "timeout";
+        default:                       return "unknown";
+    }
+}
+
+const char* consoleDirName(ConsoleDir dir) {
+    switch (dir) {
+        case ConsoleDir::TX:   return "tx";
+        case ConsoleDir::RX:   return "rx";
+        case ConsoleDir::INFO: return "info";
+        default:               return "rx";
+    }
+}
+
+constexpr size_t MAX_JSON_BODY_BYTES = 2048;
+
+void accumulateJsonBody(AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
+    if (total == 0 || total > MAX_JSON_BODY_BYTES) {
+        return;
+    }
+    if (index == 0 && request->_tempObject == nullptr) {
+        request->_tempObject = calloc(total + 1, 1);
+    }
+    if (request->_tempObject != nullptr && index + len <= total) {
+        memcpy(static_cast<uint8_t*>(request->_tempObject) + index, data, len);
+    }
+}
+
+bool parseAccumulatedJsonBody(AsyncWebServerRequest* request, JsonDocument& doc) {
+    if (request->contentLength() > MAX_JSON_BODY_BYTES) {
+        request->send(413, "application/json", "{\"error\":\"Request body too large\"}");
+        return false;
+    }
+    if (request->_tempObject == nullptr) {
+        request->send(400, "application/json", "{\"error\":\"Empty JSON body\"}");
+        return false;
+    }
+    DeserializationError err = deserializeJson(doc, static_cast<const char*>(request->_tempObject));
+    free(request->_tempObject);
+    request->_tempObject = nullptr;
+    if (err) {
+        request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
+        return false;
+    }
+    return true;
+}
+
+void writeJsonString(Print& out, const char* s, size_t len) {
+    out.write('"');
+    for (size_t i = 0; i < len; ++i) {
+        uint8_t c = static_cast<uint8_t>(s[i]);
+        switch (c) {
+            case '"':  out.print("\\\""); break;
+            case '\\': out.print("\\\\"); break;
+            case '\b': out.print("\\b"); break;
+            case '\f': out.print("\\f"); break;
+            case '\n': out.print("\\n"); break;
+            case '\r': out.print("\\r"); break;
+            case '\t': out.print("\\t"); break;
+            default:
+                if (c < 0x20) {
+                    char esc[7];
+                    snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned int>(c));
+                    out.print(esc);
+                } else {
+                    out.write(c);
+                }
+                break;
+        }
+    }
+    out.write('"');
+}
+
+bool rejectIfBusyOrOffline(AsyncWebServerRequest* request) {
+    if (checkOtaInProgress() || g_bridge->isBusyWithSdTransfer()) {
+        request->send(409, "application/json", "{\"error\":\"Trwa transfer na karte SD lub aktualizacja OTA\"}");
+        return true;
+    }
+    if (!g_bridge->isPrinterConnected()) {
+        request->send(409, "application/json", "{\"error\":\"Printer not connected\"}");
+        return true;
+    }
+    return false;
 }
 
 const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
@@ -427,25 +520,17 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         request->send(200, "application/json", out);
     });
 
-    // 4. POST /api/printer/command - reczne komendy G-code (np. ruch osi)
+    // 4. POST /api/printer/command - reczne komendy G/M/T/C-code (blokowane 409 podczas zapisu SD)
     g_server->on(
         "/api/printer/command",
         HTTP_POST,
-        [](AsyncWebServerRequest* request) {},
-        nullptr,
-        [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
-            if (index + len < total) {
-                return;
-            }
-            if (!g_bridge->isPrinterConnected()) {
-                request->send(409, "application/json", "{\"error\":\"Printer not connected\"}");
+        [](AsyncWebServerRequest* request) {
+            if (rejectIfBusyOrOffline(request)) {
                 return;
             }
 
             JsonDocument doc;
-            DeserializationError err = deserializeJson(doc, data, total);
-            if (err) {
-                request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
+            if (!parseAccumulatedJsonBody(request, doc)) {
                 return;
             }
 
@@ -460,7 +545,203 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
             }
 
             request->send(204);
-        });
+        },
+        nullptr,
+        accumulateJsonBody);
+
+    // 4b. POST /api/bridge/exec - asynchroniczna transakcja komendy z pelnym przechwytem odpowiedzi
+    g_server->on(
+        "/api/bridge/exec",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            if (rejectIfBusyOrOffline(request)) {
+                return;
+            }
+
+            JsonDocument doc;
+            if (!parseAccumulatedJsonBody(request, doc)) {
+                return;
+            }
+
+            if (!doc["command"].is<const char*>()) {
+                request->send(400, "application/json", "{\"error\":\"Brak pola command\"}");
+                return;
+            }
+
+            uint32_t customTimeoutMs = 0;
+            if (doc["timeoutMs"].is<uint32_t>()) {
+                customTimeoutMs = doc["timeoutMs"].as<uint32_t>();
+            }
+
+            uint32_t execId = 0;
+            ExecEnqueueStatus st = g_bridge->enqueueExec(doc["command"].as<const char*>(), execId, customTimeoutMs);
+            switch (st) {
+                case ExecEnqueueStatus::OK: {
+                    char respBuf[64];
+                    snprintf(respBuf, sizeof(respBuf), "{\"id\":%lu,\"state\":\"queued\"}",
+                             static_cast<unsigned long>(execId));
+                    request->send(202, "application/json", respBuf);
+                    break;
+                }
+                case ExecEnqueueStatus::BUSY_SD_TRANSFER:
+                    request->send(409, "application/json", "{\"error\":\"Trwa transfer na karte SD\"}");
+                    break;
+                case ExecEnqueueStatus::PRINTER_OFFLINE:
+                    request->send(409, "application/json", "{\"error\":\"Printer not connected\"}");
+                    break;
+                case ExecEnqueueStatus::INVALID_COMMAND:
+                    request->send(400, "application/json", "{\"error\":\"Nieprawidlowa lub zbyt dluga komenda\"}");
+                    break;
+                case ExecEnqueueStatus::QUEUE_FULL:
+                default:
+                    request->send(503, "application/json", "{\"error\":\"Kolejka komend pelna\"}");
+                    break;
+            }
+        },
+        nullptr,
+        accumulateJsonBody);
+
+    // 4c. GET /api/bridge/exec?id=N - pobranie statusu i wyniku transakcji
+    g_server->on("/api/bridge/exec", HTTP_GET, [](AsyncWebServerRequest* request) {
+        if (!request->hasParam("id")) {
+            request->send(400, "application/json", "{\"error\":\"Brak parametru id\"}");
+            return;
+        }
+        uint32_t id = static_cast<uint32_t>(strtoul(request->getParam("id")->value().c_str(), nullptr, 10));
+        if (id == 0) {
+            request->send(400, "application/json", "{\"error\":\"Nieprawidlowy parametr id\"}");
+            return;
+        }
+
+        BridgeExecSnapshot snap;
+        if (!g_bridge->getExecSnapshot(id, snap)) {
+            request->send(404, "application/json", "{\"error\":\"Exec transaction not found\"}");
+            return;
+        }
+
+        uint32_t durationMs = 0;
+        if (snap.startedMs > 0) {
+            uint32_t endMs = (snap.finishedMs > 0) ? snap.finishedMs : millis();
+            durationMs = (endMs >= snap.startedMs) ? (endMs - snap.startedMs) : 0;
+        }
+
+        size_t estSize = snap.output.length() * 2 + 512;
+        if (estSize < 1024) estSize = 1024;
+        AsyncResponseStream* resp = request->beginResponseStream("application/json", estSize);
+        if (resp == nullptr) {
+            request->send(500, "application/json", "{\"error\":\"Out of memory\"}");
+            return;
+        }
+        resp->printf("{\"id\":%lu,\"command\":", static_cast<unsigned long>(snap.id));
+        writeJsonString(*resp, snap.command, strlen(snap.command));
+        resp->printf(",\"state\":\"%s\",\"ok\":%s,\"truncated\":%s,\"durationMs\":%lu,\"error\":",
+                     execStateName(snap.state),
+                     (snap.state == BridgeExecState::DONE) ? "true" : "false",
+                     snap.truncated ? "true" : "false",
+                     static_cast<unsigned long>(durationMs));
+        writeJsonString(*resp, snap.error, strlen(snap.error));
+        resp->print(",\"output\":");
+        writeJsonString(*resp, snap.output.c_str(), snap.output.length());
+        resp->print(",\"lines\":[");
+
+        const char* p = snap.output.c_str();
+        size_t totalLen = snap.output.length();
+        size_t pos = 0;
+        bool firstLine = true;
+        while (pos < totalLen) {
+            size_t end = pos;
+            while (end < totalLen && p[end] != '\n') {
+                end++;
+            }
+            if (!firstLine) {
+                resp->write(',');
+            }
+            firstLine = false;
+            writeJsonString(*resp, p + pos, end - pos);
+            pos = (end < totalLen) ? (end + 1) : end;
+        }
+        resp->print("]}");
+        request->send(resp);
+    });
+
+    // 4d. GET /api/bridge/console?since=N - przyrostowy odczyt bufora kolowego konsoli z PSRAM
+    g_server->on("/api/bridge/console", HTTP_GET, [](AsyncWebServerRequest* request) {
+        uint32_t sinceSeq = 0;
+        if (request->hasParam("since")) {
+            sinceSeq = static_cast<uint32_t>(strtoul(request->getParam("since")->value().c_str(), nullptr, 10));
+        }
+
+        size_t bufBytes = sizeof(ConsoleEntry) * BridgeConfig::CONSOLE_RING_CAPACITY;
+        ConsoleEntry* entries = static_cast<ConsoleEntry*>(
+            psramFound() ? ps_malloc(bufBytes) : malloc(bufBytes));
+        if (entries == nullptr) {
+            entries = static_cast<ConsoleEntry*>(malloc(bufBytes));
+        }
+        if (entries == nullptr) {
+            request->send(500, "application/json", "{\"error\":\"Out of memory\"}");
+            return;
+        }
+
+        uint32_t lastSeq = 0;
+        uint32_t oldestSeq = 0;
+        bool truncated = false;
+        bool filterTemp = true;
+        size_t count = g_bridge->copyConsoleSince(
+            sinceSeq, entries, BridgeConfig::CONSOLE_RING_CAPACITY,
+            lastSeq, oldestSeq, truncated, filterTemp);
+
+        size_t estSize = count * 160 + 256;
+        if (estSize < 1024) estSize = 1024;
+        AsyncResponseStream* resp = request->beginResponseStream("application/json", estSize);
+        if (resp == nullptr) {
+            free(entries);
+            request->send(500, "application/json", "{\"error\":\"Out of memory\"}");
+            return;
+        }
+        resp->printf("{\"since\":%lu,\"lastSeq\":%lu,\"oldestSeq\":%lu,\"truncated\":%s,\"filterTemp\":%s,\"entries\":[",
+                     static_cast<unsigned long>(sinceSeq),
+                     static_cast<unsigned long>(lastSeq),
+                     static_cast<unsigned long>(oldestSeq),
+                     truncated ? "true" : "false",
+                     filterTemp ? "true" : "false");
+
+        for (size_t i = 0; i < count; ++i) {
+            if (i > 0) {
+                resp->write(',');
+            }
+            const ConsoleEntry& e = entries[i];
+            resp->printf("{\"seq\":%lu,\"tsMs\":%lu,\"dir\":\"%s\",\"text\":",
+                         static_cast<unsigned long>(e.seq),
+                         static_cast<unsigned long>(e.tsMs),
+                         consoleDirName(e.dir));
+            writeJsonString(*resp, e.text, strlen(e.text));
+            resp->write('}');
+        }
+        resp->print("]}");
+        free(entries);
+        request->send(resp);
+    });
+
+    // 4e. POST /api/bridge/console - opcjonalne przelaczenie filtra cyklicznych M105
+    g_server->on(
+        "/api/bridge/console",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            JsonDocument doc;
+            if (!parseAccumulatedJsonBody(request, doc)) {
+                return;
+            }
+            if (!doc["filterTemp"].is<bool>()) {
+                request->send(400, "application/json", "{\"error\":\"Brak pola filterTemp (bool)\"}");
+                return;
+            }
+            bool enabled = doc["filterTemp"].as<bool>();
+            g_bridge->setConsoleFilterTemp(enabled);
+            request->send(200, "application/json",
+                          enabled ? "{\"filterTemp\":true}" : "{\"filterTemp\":false}");
+        },
+        nullptr,
+        accumulateJsonBody);
 
     // 5. POST /api/files/local - upload pliku G-code (multipart/form-data)
     g_server->on(

@@ -4,7 +4,7 @@
 
 namespace BridgeConfig {
     // Wersja firmware mostka
-    constexpr const char* FW_VERSION = "1.1.2-etap1";
+    constexpr const char* FW_VERSION = "1.2.0-etap2";
 
     // Port diagnostyczny UART (logi przez Serial)
     constexpr uint32_t DEBUG_SERIAL_BAUD = 115200;
@@ -17,6 +17,13 @@ namespace BridgeConfig {
 
     // Timeout oczekiwania na odpowiedz "ok" z Marlina w ms
     constexpr uint32_t MARLIN_OK_TIMEOUT_MS = 10000;
+
+    // Maksymalny timeout dla dlugich komend (G28/G29/C35/G27/M48/M109/M190) oraz po busy: processing
+    constexpr uint32_t MARLIN_LONG_CMD_TIMEOUT_MS = 180000;
+
+    // Bufor kolowy konsoli w PSRAM
+    constexpr size_t CONSOLE_RING_CAPACITY = 128;
+    constexpr size_t CONSOLE_LINE_MAX = 128;
 
     // Domyslny rozmiar bufora strumieniowego w PSRAM dla G-code (2 MB)
     constexpr size_t PSRAM_STREAM_BUFFER_BYTES = 2 * 1024 * 1024;
