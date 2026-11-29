@@ -12,6 +12,14 @@ struct PrinterTemperatures {
     uint32_t lastUpdateMs = 0;
 };
 
+struct BridgeTelemetry {
+    uint32_t resendTotal = 0;
+    uint32_t lastResendCount = 0;
+    uint32_t lastTransferBytes = 0;
+    uint32_t lastTransferMs = 0;
+    float lastTransferKbps = 0.0f;
+};
+
 enum class BridgeUploadState {
     IDLE,
     RECEIVING_HTTP,
@@ -32,6 +40,7 @@ public:
 
     bool enqueueCommand(const String& gcode);
     PrinterTemperatures getTemperatures() const;
+    BridgeTelemetry getTelemetry() const;
     bool isPrinterConnected() const;
     bool isBusyWithSdTransfer() const;
 

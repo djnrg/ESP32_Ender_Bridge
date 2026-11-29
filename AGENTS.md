@@ -51,16 +51,16 @@ Do not violate these rules when modifying firmware, `platformio.ini`, or tooling
 ├── scripts/
 │   └── ota_auth.py                      # Post-script injecting --auth from include/secrets.h for espota
 ├── include/
-│   ├── config.h                         # FW_VERSION, baud rates (250000/115200), polling, timeouts, PSRAM
+│   ├── config.h                         # FW_VERSION (1.1.2-etap1), baud rates, polling, timeouts, PSRAM
 │   ├── secrets.h.example                # Template for WIFI_SSID, WIFI_PASS, OCTOPRINT_API_KEY, OTA_PASSWORD
 │   ├── usb_printer_host.h               # UsbPrinterHost interface
-│   ├── marlin_bridge.h                  # MarlinBridge, PrinterTemperatures, BridgeUploadState
+│   ├── marlin_bridge.h                  # MarlinBridge, PrinterTemperatures, BridgeTelemetry, BridgeUploadState
 │   └── octoprint_api.h                  # OctoPrintApiServer interface (REST + OTA lock)
 └── src/
     ├── main.cpp                         # LittleFS mount, Wi-Fi STA, mDNS (ender3v2.local), ArduinoOTA, loop()
     ├── usb_printer_host.cpp             # ESP-IDF usb_host driver (Core 0), CH340G/CP210x/CDC-ACM
-    ├── marlin_bridge.cpp                # 6MB PSRAM buffer, M105 polling, pipelined M28/M29 + M21 refresh
-    └── octoprint_api.cpp                # AsyncWebServer (:80) OctoPrint API, HTTP OTA & minimal web UI
+    ├── marlin_bridge.cpp                # 6MB PSRAM buffer, LFN .gcode naming, M105 polling, M28/M29 + M21
+    └── octoprint_api.cpp                # AsyncWebServer (:80) OctoPrint API, telemetry, HTTP OTA & web UI
 ```
 
 ### Planned File Additions
@@ -68,8 +68,8 @@ Do not violate these rules when modifying firmware, `platformio.ini`, or tooling
 
 ### Key Invariants (Do Not Break)
 - **USB Host (`src/usb_printer_host.cpp`):** `usbDaemonTask` and `usbClientTask` run pinned to **Core 0** (`stack=6144`, `prio=5`) with `USB_WRAP.otg_conf` clocks forced on. Do not alter the Core 0 isolation or USB driver during Stages 2–6.
-- **SD Streaming Window (`src/marlin_bridge.cpp`):** `SD_MAX_IN_FLIGHT_BYTES = 56`, `SD_MAX_IN_FLIGHT_LINES = 3`, `SD_TX_BATCH_MAX = 240`, `SD_HISTORY_SLOTS = 16`, and 20 ms `Resend:` RX drain delay are tuned for Marlin's 64B/128B serial RX buffer during SD writes. **Do not increase window limits without hardware re-verification.** After `M29` finishes when `print=0`, `BridgeUploadState::SD_REFRESHING` waits for `Done saving file.`/`ok` and sends `M21` so MRiscoC refreshes the LCD SD file menu.
-- **Existing Endpoints (`src/octoprint_api.cpp`):** Keep `GET /` (`DASHBOARD_HTML` ~4–5 KB in `PROGMEM`, includes HTTP OTA form), `GET /api/version`, `GET /api/printer`, `GET /api/job`, `POST /api/printer/command`, `POST /api/files/local`, `GET /api/bridge/status` (includes `fsTotal`, `fsFree`, `fwVersion`), and `POST /api/bridge/ota` (`<Update.h>`, `409` during SD transfer or active OTA) working across every stage.
+- **SD Streaming Window (`src/marlin_bridge.cpp`):** `SD_MAX_IN_FLIGHT_BYTES = 56`, `SD_MAX_IN_FLIGHT_LINES = 3`, `SD_TX_BATCH_MAX = 240`, `SD_HISTORY_SLOTS = 16`, and 20 ms `Resend:` RX drain delay are tuned for Marlin's 64B/128B serial RX buffer during SD writes. **Do not increase window limits without hardware re-verification.** `sanitizeSdFilename()` produces safe ASCII LFN `.gcode` names (`LFN_WRITE:1`, max 36 base chars, preserving `.gco` for `C10 ` scripts). After `M29` finishes when `print=0`, `BridgeUploadState::SD_REFRESHING` waits for `Done saving file.`/`ok` and sends `M21` so MRiscoC refreshes the LCD SD file menu.
+- **Existing Endpoints (`src/octoprint_api.cpp`):** Keep `GET /` (`DASHBOARD_HTML` ~4–5 KB in `PROGMEM`, includes HTTP OTA form), `GET /api/version`, `GET /api/printer`, `GET /api/job`, `POST /api/printer/command`, `POST /api/files/local`, `GET /api/bridge/status` (includes `fsTotal`, `fsFree`, `fwVersion`, `wifiRssi`, `uptimeMs`, `resendTotal`, `lastResendCount`, `lastTransferBytes`, `lastTransferMs`, `lastTransferKbps`), and `POST /api/bridge/ota` (`<Update.h>`, `409` during SD transfer or active OTA) working across every stage.
 - **Planned HTTP Endpoints (Non-Blocking on `ESPAsyncWebServer` `:80`):**
   - **Stage 2:** `POST` / `GET /api/bridge/exec` (transactional multiline capture until `ok` / `Error:`), `GET /api/bridge/console?since=N` (128-slot PSRAM ring buffer); return `409 Conflict` on `/api/bridge/exec` and `/api/printer/command` while `uploadState != IDLE`.
   - **Stage 4:** Add emergency `C35` and `C108` buttons to `DASHBOARD_HTML`.
@@ -145,4 +145,4 @@ pio device monitor -b 115200
 - Periodic `M27` polling for real `GET /api/job` progress + `M25`/`M24` pause/resume + host print screen commands (`M75`/`M73`/`M77`).
 - Advanced MRiscoC tuning panels matching Stage 0 capabilities: MPC (`M306`) / Bed PID (`M304`) / Firmware Retraction (`M207`/`M208`).
 - Optional `X-Api-Key` header validation against `OCTOPRINT_API_KEY`.
-- Optional `/ws` WebSocket console + Wi-Fi RSSI & USB/`Resend:` error counters in `/api/bridge/status`.
+- Optional `/ws` WebSocket console + USB transfer error counters in `/api/bridge/status`.

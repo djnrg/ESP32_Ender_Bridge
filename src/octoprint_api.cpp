@@ -5,6 +5,8 @@
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
 #include <Update.h>
+#include <WiFi.h>
+#include <cmath>
 
 namespace {
 
@@ -218,7 +220,9 @@ async function refresh(){
     document.getElementById('bed').innerHTML=d.bedActual.toFixed(1)+' &deg;C';
     document.getElementById('bedTgt').innerHTML='Cel: '+d.bedTarget.toFixed(0)+' &deg;C';
     const fsMb=(d.fsFree/1048576).toFixed(2)+'/'+(d.fsTotal/1048576).toFixed(2)+' MB';
-    document.getElementById('sysInfo').textContent='FW: '+(d.fwVersion||'-')+' | LittleFS wolne: '+fsMb+' | PSRAM: '+(d.freePsram/1048576).toFixed(2)+' MB';
+    const rssi=(d.wifiRssi!==undefined && d.wifiRssi!==0)?(d.wifiRssi+' dBm'):'--';
+    const xfer=(d.lastTransferBytes>0)?(' | SD: '+(d.lastTransferKbps||0).toFixed(1)+' KB/s'):'';
+    document.getElementById('sysInfo').textContent='FW: '+(d.fwVersion||'-')+' | Wi-Fi: '+rssi+' | Resend: '+(d.resendTotal||0)+xfer+' | LittleFS: '+fsMb;
     const p=document.getElementById('sdProg');
     const st=document.getElementById('sdText');
     if(d.sdTotal>0 && d.sdBusy){
@@ -277,6 +281,7 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
     // 0b. GET /api/bridge/status - szczegoly dla panelu WWW
     g_server->on("/api/bridge/status", HTTP_GET, [](AsyncWebServerRequest* request) {
         PrinterTemperatures t = g_bridge->getTemperatures();
+        BridgeTelemetry tel = g_bridge->getTelemetry();
         size_t fsTotal = g_littleFsReady ? LittleFS.totalBytes() : 0;
         size_t fsUsed = g_littleFsReady ? LittleFS.usedBytes() : 0;
         size_t fsFree = (fsTotal >= fsUsed) ? (fsTotal - fsUsed) : 0;
@@ -295,6 +300,13 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         doc["fsTotal"] = fsTotal;
         doc["fsFree"] = fsFree;
         doc["fwVersion"] = BridgeConfig::FW_VERSION;
+        doc["wifiRssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
+        doc["uptimeMs"] = millis();
+        doc["resendTotal"] = tel.resendTotal;
+        doc["lastResendCount"] = tel.lastResendCount;
+        doc["lastTransferBytes"] = tel.lastTransferBytes;
+        doc["lastTransferMs"] = tel.lastTransferMs;
+        doc["lastTransferKbps"] = roundf(tel.lastTransferKbps * 100.0f) / 100.0f;
         String out;
         serializeJson(doc, out);
         request->send(200, "application/json", out);

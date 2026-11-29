@@ -54,6 +54,9 @@ struct MarlinState {
     SentSdLine sdHistory[SD_HISTORY_SLOTS];
     uint32_t sdReplayFromLine = 0; // != 0 oznacza koniecznosc doslania z historii po Resend
     uint32_t sdResendWaitUntilMs = 0; // Chwila na oproznienie bufora RX Marlina po Resend
+    uint32_t sdTransferStartMs = 0;
+    uint32_t sdTransferResends = 0;
+    BridgeTelemetry telemetry;
     String lastError;
 };
 
@@ -66,25 +69,64 @@ String sanitizeSdFilename(const String& rawName) {
     int cut = max(slash, bslash);
     String name = (cut >= 0) ? rawName.substring(cut + 1) : rawName;
 
-    // Usun rozszerzenie
     int dot = name.lastIndexOf('.');
     String base = (dot > 0) ? name.substring(0, dot) : name;
+    String ext = (dot > 0) ? name.substring(dot + 1) : "";
+    ext.toLowerCase();
 
-    // Format 8.3 wielkimi literami (najbezpieczniejszy dla Marlina FAT32 na Ender 3 V2)
+    // Zachowaj .gco dla skryptow konfiguracyjnych (np. C10), w pozostalych przypadkach .gcode (LFN_WRITE:1)
+    String outExt = (ext == "gco") ? ".gco" : ".gcode";
+
+    // Bezpieczne dlugie nazwy LFN (bez spacji i znakow specjalnych, maks. 36 znakow podstawy)
+    constexpr size_t MAX_LFN_BASE = 36;
     String clean;
-    clean.reserve(8);
-    for (size_t i = 0; i < base.length() && clean.length() < 8; ++i) {
-        char c = static_cast<char>(toupper(static_cast<unsigned char>(base[i])));
-        if (isalnum(static_cast<unsigned char>(c)) || c == '_') {
+    clean.reserve(MAX_LFN_BASE);
+    bool lastUnderscore = false;
+    for (size_t i = 0; i < base.length() && clean.length() < MAX_LFN_BASE; ++i) {
+        char c = base[i];
+        if (isalnum(static_cast<unsigned char>(c))) {
             clean += c;
-        } else if (c == ' ' || c == '-') {
-            clean += '_';
+            lastUnderscore = false;
+        } else if (c == '-' || c == '_') {
+            clean += c;
+            lastUnderscore = (c == '_');
+        } else if (c == ' ' || c == '.') {
+            if (!lastUnderscore && clean.length() > 0) {
+                clean += '_';
+                lastUnderscore = true;
+            }
         }
     }
-    if (clean.length() == 0) {
-        clean = "PRINT";
+    while (clean.endsWith("_")) {
+        clean.remove(clean.length() - 1);
     }
-    return clean + ".GCO";
+    if (clean.length() == 0) {
+        clean = "print";
+    }
+    return clean + outExt;
+}
+
+void recordCompletedSdTransfer(uint32_t now) {
+    uint32_t elapsedMs = now - g_marlin.sdTransferStartMs;
+    if (elapsedMs == 0) {
+        elapsedMs = 1;
+    }
+    float kbps = (static_cast<float>(g_marlin.uploadLen) / 1024.0f) /
+                 (static_cast<float>(elapsedMs) / 1000.0f);
+
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        g_marlin.telemetry.lastTransferBytes = static_cast<uint32_t>(g_marlin.uploadLen);
+        g_marlin.telemetry.lastTransferMs = elapsedMs;
+        g_marlin.telemetry.lastTransferKbps = kbps;
+        g_marlin.telemetry.lastResendCount = g_marlin.sdTransferResends;
+        xSemaphoreGive(g_marlin.mutex);
+    }
+
+    Serial.printf("[SD] Zapis zakonczony: %u B w %lu ms (%.2f KB/s, Resend=%lu)\n",
+                  static_cast<unsigned int>(g_marlin.uploadLen),
+                  static_cast<unsigned long>(elapsedMs),
+                  kbps,
+                  static_cast<unsigned long>(g_marlin.sdTransferResends));
 }
 
 void parseTemperatureLine(const String& line) {
@@ -322,9 +364,9 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 if (g_marlin.sdInFlight > 0) {
                     return; // Poczekaj na ok od M110 N0
                 }
-                char cmd[48];
+                char cmd[64];
                 snprintf(cmd, sizeof(cmd), "M28 %s", g_marlin.targetFilename.c_str());
-                char buf[80];
+                char buf[96];
                 size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber, cmd, buf, sizeof(buf));
                 if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
                     Serial.printf("[SD] %.*s", static_cast<int>(len), buf);
@@ -455,6 +497,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
             if (g_marlin.sdInFlight > 0) {
                 return; // Poczekaj na ok / Done saving file po M29
             }
+            recordCompletedSdTransfer(now);
             char buf[48];
             size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber, "M21", buf, sizeof(buf));
             if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
@@ -471,9 +514,10 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
             if (g_marlin.sdInFlight > 0) {
                 return; // Poczekaj na ok / Done saving file po M29
             }
-            char cmd[48];
+            recordCompletedSdTransfer(now);
+            char cmd[64];
             snprintf(cmd, sizeof(cmd), "M23 %s", g_marlin.targetFilename.c_str());
-            char buf[80];
+            char buf[96];
             size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber, cmd, buf, sizeof(buf));
             if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
                 Serial.printf("[SD] %.*s", static_cast<int>(len), buf);
@@ -545,6 +589,13 @@ void MarlinBridge::update() {
         if (rxLine.startsWith("Resend:")) {
             long n = rxLine.substring(7).toInt();
             resendLineNum = (n > 0) ? static_cast<uint32_t>(n) : 1;
+            if (g_marlin.uploadState != BridgeUploadState::IDLE) {
+                g_marlin.sdTransferResends++;
+            }
+            if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                g_marlin.telemetry.resendTotal++;
+                xSemaphoreGive(g_marlin.mutex);
+            }
         }
         if (g_marlin.uploadState == BridgeUploadState::IDLE ||
             !rxLine.startsWith("ok") ||
@@ -668,6 +719,15 @@ PrinterTemperatures MarlinBridge::getTemperatures() const {
     return copy;
 }
 
+BridgeTelemetry MarlinBridge::getTelemetry() const {
+    BridgeTelemetry copy;
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        copy = g_marlin.telemetry;
+        xSemaphoreGive(g_marlin.mutex);
+    }
+    return copy;
+}
+
 bool MarlinBridge::isPrinterConnected() const {
     return g_marlin.usb != nullptr && g_marlin.usb->isConnected();
 }
@@ -724,6 +784,8 @@ bool MarlinBridge::finishHttpUpload() {
     g_marlin.sdInFlight = 0;
     g_marlin.sdInFlightBytes = 0;
     g_marlin.sdReplayFromLine = 0;
+    g_marlin.sdTransferResends = 0;
+    g_marlin.sdTransferStartMs = millis();
     g_marlin.uploadState = BridgeUploadState::SD_OPENING;
     return true;
 }
