@@ -4,8 +4,8 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "MRiscoC Ender 3 V2 Bridge"
-# version = "1.2.1"
-# description = "Sterowanie Ender 3 V2 (MRiscoC), wykresy live, UBL/Tramming/BLTouch/MPC/PID, motywy LCD C11 i konsola"
+# version = "1.2.2"
+# description = "Sterowanie Ender 3 V2 (MRiscoC), wykresy live, UBL/Tramming/BLTouch/Kinematyka, MPC/PID, motywy LCD C11 i konsola"
 # author = "djnrg"
 # ///
 
@@ -434,6 +434,10 @@ def parse_m420v_output(text: str) -> dict[str, Any]:
         stripped = line.strip()
 
         m_row = re.match(r"^\s*(\d+)\s*\|\s*(.+)$", line)
+        if not m_row:
+            m_bi = re.match(r"^\s*(\d+)\s+((?:(?:\[?[+-]?\d+\.\d+\]?|\.)\s*)+)$", line)
+            if m_bi and len(m_bi.group(2).split()) >= 2:
+                m_row = m_bi
         if m_row:
             r_idx = int(m_row.group(1))
             cells_raw = m_row.group(2).split()
@@ -825,6 +829,136 @@ def build_c10_backup_gcode(m503_text: str) -> str:
     lines.append("; Odkomentuj M500 ponizej tylko jesli chcesz trwale zapisac do EEPROM:")
     lines.append("; M500")
     return "\n".join(lines) + "\n"
+
+
+def _fmt_gcode_num(val: float) -> str:
+    txt = f"{val:.2f}".rstrip("0").rstrip(".")
+    return "0" if txt in ("-0", "") else txt
+
+
+def _parse_req_finite(raw: dict[str, Any], key: str, label: str, lo: float, hi: float) -> tuple[bool, float, str]:
+    val = raw.get(key)
+    if val is None or str(val).strip() == "":
+        return False, 0.0, f"Pole {label} jest wymagane."
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return False, 0.0, f"Pole {label} musi być liczbą."
+    if not math.isfinite(num) or num < lo or num > hi:
+        return False, 0.0, f"Pole {label} musi mieścić się w zakresie {lo:g}..{hi:g} mm."
+    return True, round(num, 2), ""
+
+
+def validate_kinematics_config(raw: dict[str, Any], require_park: bool = True) -> tuple[bool, dict[str, Any], str]:
+    """Waliduje relacje kinematyczne C100-C102 oraz punkt parkowania C125."""
+    if not isinstance(raw, dict):
+        return False, {}, "Brak danych konfiguracji kinematyki."
+
+    ok, x_min, err = _parse_req_finite(raw, "c100X", "C100 Min X", -50.0, 100.0)
+    if not ok:
+        return False, {}, err
+    ok, y_min, err = _parse_req_finite(raw, "c100Y", "C100 Min Y", -50.0, 100.0)
+    if not ok:
+        return False, {}, err
+
+    raw_z_min = raw.get("c100Z")
+    z_min: float | None = None
+    if raw_z_min is not None and str(raw_z_min).strip() != "":
+        ok, z_min, err = _parse_req_finite(raw, "c100Z", "C100 Min Z", -50.0, 100.0)
+        if not ok:
+            return False, {}, err
+
+    ok, x_max, err = _parse_req_finite(raw, "c101X", "C101 Max X", 50.0, 400.0)
+    if not ok:
+        return False, {}, err
+    ok, y_max, err = _parse_req_finite(raw, "c101Y", "C101 Max Y", 50.0, 400.0)
+    if not ok:
+        return False, {}, err
+    ok, z_max, err = _parse_req_finite(raw, "c101Z", "C101 Max Z", 50.0, 400.0)
+    if not ok:
+        return False, {}, err
+
+    ok, bed_x, err = _parse_req_finite(raw, "c102X", "C102 Stół X", 50.0, 400.0)
+    if not ok:
+        return False, {}, err
+    ok, bed_y, err = _parse_req_finite(raw, "c102Y", "C102 Stół Y", 50.0, 400.0)
+    if not ok:
+        return False, {}, err
+
+    if not (x_min < bed_x <= x_max):
+        return False, {}, f"Wymagane: C100 Min X ({_fmt_gcode_num(x_min)}) < Stół X C102 ({_fmt_gcode_num(bed_x)}) ≤ C101 Max X ({_fmt_gcode_num(x_max)})."
+    if not (y_min < bed_y <= y_max):
+        return False, {}, f"Wymagane: C100 Min Y ({_fmt_gcode_num(y_min)}) < Stół Y C102 ({_fmt_gcode_num(bed_y)}) ≤ C101 Max Y ({_fmt_gcode_num(y_max)})."
+    if z_min is not None and z_min >= z_max:
+        return False, {}, f"Wymagane: C100 Min Z ({_fmt_gcode_num(z_min)}) < C101 Max Z ({_fmt_gcode_num(z_max)})."
+
+    c100_cmd = f"C100 X{_fmt_gcode_num(x_min)} Y{_fmt_gcode_num(y_min)}"
+    if z_min is not None:
+        c100_cmd += f" Z{_fmt_gcode_num(z_min)}"
+    c101_cmd = f"C101 X{_fmt_gcode_num(x_max)} Y{_fmt_gcode_num(y_max)} Z{_fmt_gcode_num(z_max)}"
+    c102_cmd = f"C102 X{_fmt_gcode_num(bed_x)} Y{_fmt_gcode_num(bed_y)}"
+
+    clean: dict[str, Any] = {
+        "c100X": x_min,
+        "c100Y": y_min,
+        "c100Z": z_min,
+        "c101X": x_max,
+        "c101Y": y_max,
+        "c101Z": z_max,
+        "c102X": bed_x,
+        "c102Y": bed_y,
+        "c100Cmd": c100_cmd,
+        "c101Cmd": c101_cmd,
+        "c102Cmd": c102_cmd,
+    }
+
+    has_park = require_park or any(k in raw for k in ("c125X", "c125Y", "c125Z"))
+    if has_park:
+        ok, park_x, err = _parse_req_finite(raw, "c125X", "C125 Park X", -50.0, 400.0)
+        if not ok:
+            return False, {}, err
+        ok, park_y, err = _parse_req_finite(raw, "c125Y", "C125 Park Y", -50.0, 400.0)
+        if not ok:
+            return False, {}, err
+        ok, park_z, err = _parse_req_finite(raw, "c125Z", "C125 Park Z", -50.0, 400.0)
+        if not ok:
+            return False, {}, err
+
+        z_floor = z_min if z_min is not None else 0.0
+        if not (x_min <= park_x <= x_max):
+            return False, {}, f"C125 Park X ({_fmt_gcode_num(park_x)}) musi mieścić się w C100..C101 X ({_fmt_gcode_num(x_min)}..{_fmt_gcode_num(x_max)})."
+        if not (y_min <= park_y <= y_max):
+            return False, {}, f"C125 Park Y ({_fmt_gcode_num(park_y)}) musi mieścić się w C100..C101 Y ({_fmt_gcode_num(y_min)}..{_fmt_gcode_num(y_max)})."
+        if not (z_floor <= park_z <= z_max):
+            return False, {}, f"C125 Park Z ({_fmt_gcode_num(park_z)}) musi mieścić się w {_fmt_gcode_num(z_floor)}..{_fmt_gcode_num(z_max)}."
+
+        clean["c125X"] = park_x
+        clean["c125Y"] = park_y
+        clean["c125Z"] = park_z
+        clean["c125Cmd"] = f"C125 X{_fmt_gcode_num(park_x)} Y{_fmt_gcode_num(park_y)} Z{_fmt_gcode_num(park_z)}"
+
+    return True, clean, ""
+
+
+def validate_c104_temp(raw_temp: Any, allow_above_ptfe: bool = False) -> tuple[bool, int, str]:
+    """Waliduje limit maksymalnej temperatury hotendu (C104 U1 T_) z ochrona PTFE <= 260 C."""
+    if raw_temp is None or str(raw_temp).strip() == "":
+        return False, 0, "Podaj maksymalną temperaturę hotendu (200..320°C)."
+    try:
+        temp_f = float(raw_temp)
+    except (TypeError, ValueError):
+        return False, 0, "Temperatura C104 musi być liczbą całkowitą."
+    if not math.isfinite(temp_f):
+        return False, 0, "Nieprawidłowa wartość temperatury C104."
+    temp = int(round(temp_f))
+    if temp < 200 or temp > 320:
+        return False, temp, "Temperatura C104 musi mieścić się w zakresie 200..320°C."
+    if temp > 260 and not allow_above_ptfe:
+        return False, temp, (
+            f"Limit {temp}°C przekracza bezpieczne 260°C dla łącznika PTFE — "
+            "zaznacz potwierdzenie posiadania hotendu all-metal."
+        )
+    return True, temp, ""
 
 
 class BridgeHttpError(Exception):
@@ -1485,6 +1619,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <button class="tab-btn active" id="tabBtn-main" onclick="switchTab('main')">Sterowanie i Wykres</button>
     <button class="tab-btn" id="tabBtn-level" onclick="switchTab('level')">Poziomowanie i Sonda</button>
     <button class="tab-btn" id="tabBtn-thermal" onclick="switchTab('thermal')">Termika (MPC &amp; PID)</button>
+    <button class="tab-btn" id="tabBtn-kinematics" onclick="switchTab('kinematics')">Kinematyka (C100–C125)</button>
     <button class="tab-btn" id="tabBtn-lcd" onclick="switchTab('lcd')">Motywy LCD (C11)</button>
     <button class="tab-btn" id="tabBtn-console" onclick="switchTab('console')">Konsola i Backup C10</button>
   </div>
@@ -1692,6 +1827,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
           <div class="corner-box"><div class="corner-title">Przód-Prawy (FR)</div><div class="sub" id="tramValFR">Czekam na pomiar</div></div>
         </div>
         <div id="tramResultText" class="sub" style="margin-top:8px;">Kliknij „Pomiar 4 rogów + wizualizacja (G30)”, aby zmierzyć stół i obliczyć obrót pokręteł M4 (CW=opuść, CCW=podnieś).</div>
+        <div class="sub" style="margin-top:6px; padding:6px 8px; border-left:3px solid #d97706; background:#1c1608; border-radius:4px;">
+          <b>Wskazówka C35 / AML:</b> na tym firmware wynik <b>C35</b> pojawia się wyłącznie na pasku statusu LCD (dla wykresu w pluginie użyj <b>4× G30</b>). Po wcześniejszym użyciu <b>AML</b> (Adaptive Mesh Leveling) sprawdź/zresetuj marginesy <code>C29</code> przed poziomowaniem.
+        </div>
         <div class="eeprom-box">
           <span class="sub">Zapis marginesów C29:</span>
           <div class="row" style="margin-top:0;">
@@ -1925,9 +2063,115 @@ PANEL_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
     </div>
+
+    <div class="card">
+      <div class="header-top">
+        <div>
+          <div class="section-title" style="margin:0;">Maksymalna temperatura hotendu (C104 U1 T_ &mdash; Zaawansowane)</div>
+          <div class="sub">Domyślnie ukryte dla ochrony łącznika PTFE przed przegrzaniem (&gt; 260&deg;C wymaga hotendu all-metal).</div>
+        </div>
+        <label class="chk">
+          <input id="c104UnlockToggle" type="checkbox" onchange="toggleC104Panel()">
+          Pokaż zaawansowane C104 U1 T_
+        </label>
+      </div>
+      <div id="c104Panel" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid var(--card-border);">
+        <div class="sub" style="padding:7px 9px; border-left:3px solid #ef4444; background:#230d12; color:#fecaca; border-radius:4px; margin-bottom:8px;">
+          <b>Uwaga termiczna (PTFE):</b> fabryczny łącznik PTFE na Ender 3 V2 ulega degradacji powyżej <b>260&deg;C</b> (uwolnienie toksycznych oparów i zatkanie dyszy). Ustawienie limitu &gt; 260&deg;C jest bezpieczne wyłącznie z łącznikiem <b>All-Metal / Bi-Metal</b>.
+        </div>
+        <div class="row">
+          <label class="sub">Limit max. hotendu (C104 T, &deg;C):</label>
+          <input id="c104T" type="number" min="200" max="320" step="5" value="275" class="num-in">
+          <label class="chk">
+            <input id="c104ConfirmPtfe" type="checkbox">
+            Potwierdzam bezpieczną konfigurację (All-Metal jeśli &gt; 260&deg;C)
+          </label>
+        </div>
+        <div class="eeprom-box">
+          <span class="sub">Wybór zapisu C104:</span>
+          <div class="row" style="margin-top:0;">
+            <button data-calib="1" class="sec" onclick="applyC104(false)">Zastosuj w RAM (C104 U1 T)</button>
+            <button data-calib="1" class="warn" onclick="applyC104(true)">Zapisz EEPROM (C104 U1 T + M500)</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <!-- TAB 4: MOTYWY LCD C11 -->
+  <!-- TAB 4: KINEMATYKA I PARKOWANIE C100-C125 -->
+  <div id="tab-kinematics" class="tab-panel">
+    <div class="card">
+      <div class="header-top">
+        <div>
+          <div class="section-title" style="margin:0;">Bezpieczny Konfigurator Kinematyki (C100–C102) i Parkowania (C125 / G27)</div>
+          <div class="sub">Przed zmianą limitów wykonaj kopię <b>C10</b> z M503. Brak automatycznego <code>M500</code> — testuj nowe granice najpierw w RAM przy niskiej prędkości z ręką przy wyłączniku 24V.</div>
+        </div>
+        <div class="badges">
+          <span id="kinEnvelopeBadge" class="badge ok">Stół: 230×230 | Fiz.: 248×231×250</span>
+        </div>
+      </div>
+      <div class="row">
+        <button data-calib="1" onclick="syncM503(false)">Odczytaj z drukarki (M503)</button>
+        <button data-calib="1" class="sec" onclick="exportC10AndSwitch()">Generuj kopię C10 z M503</button>
+        <button class="warn" onclick="execCmd('C108')">C108 (LCD)</button>
+        <button class="chip" onclick="resetDefaultEnder3V2Kin()">Wstaw fabryczne E3V2 (230 / 248)</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="section-title">Granice fizyczne (C100, C101) i rozmiar stołu (C102)</div>
+        <div class="sub">Relacje obowiązkowe: <code>C100 Min &lt; Stół C102 ≤ C101 Max</code>. Uwaga: MRiscoC w M503 często pomija <code>Z</code> w <code>C100</code> — puste pole oznacza brak wysyłania <code>Z</code>.</div>
+        <div class="grid-params">
+          <div class="field"><label>Min X (C100 X)</label><input id="c100X" type="number" step="0.5" value="0" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Min Y (C100 Y)</label><input id="c100Y" type="number" step="0.5" value="0" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Min Z opcj. (C100 Z)</label><input id="c100Z" type="number" step="0.5" placeholder="puste = bez Z" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Max X (C101 X)</label><input id="c101X" type="number" step="0.5" value="248" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Max Y (C101 Y)</label><input id="c101Y" type="number" step="0.5" value="231" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Max Z Dual-Z (C101 Z)</label><input id="c101Z" type="number" step="0.5" value="250" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Stół roboczy X (C102 X)</label><input id="c102X" type="number" step="0.5" value="230" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Stół roboczy Y (C102 Y)</label><input id="c102Y" type="number" step="0.5" value="230" oninput="updateKinPreview()"></div>
+        </div>
+        <div id="kinValidationMsg" class="sub" style="margin-top:8px;">Sprawdzanie relacji kinematycznych...</div>
+        <div class="eeprom-box">
+          <span class="sub">Zastosuj C100–C102:</span>
+          <div class="row" style="margin-top:0;">
+            <button data-calib="1" class="sec" onclick="applyKinematics(false)">Tylko RAM (C100–C102)</button>
+            <button data-calib="1" class="warn" onclick="applyKinematics(true)">Zapisz EEPROM (M500)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Punkt parkowania głowicy (C125 + G27 P2)</div>
+        <div class="sub">Punkt parkowania musi mieścić się w granicach <code>C100..C101</code>. Przed <code>G27 P2</code> zawsze wymagane jest wcześniejsze bazowanie <code>G28</code> (ochrona przed błędem „Head cannot be parked”).</div>
+        <div class="grid-params">
+          <div class="field"><label>Park X (C125 X)</label><input id="c125X" type="number" step="0.5" value="240" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Park Y (C125 Y)</label><input id="c125Y" type="number" step="0.5" value="221" oninput="updateKinPreview()"></div>
+          <div class="field"><label>Park Z (C125 Z)</label><input id="c125Z" type="number" step="0.5" value="20" oninput="updateKinPreview()"></div>
+        </div>
+        <div class="row">
+          <label class="chk"><input id="parkApplyC125" type="checkbox" checked> Wyślij C125 w RAM przed testem</label>
+          <label class="chk"><input id="parkHomeFirst" type="checkbox" checked> Najpierw G28 (ochrona G27 P2)</label>
+        </div>
+        <div class="row">
+          <button data-calib="1" onclick="testParkHead()">Testuj Parkowanie (G27 P2)</button>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="kinEnvelopeCanvas" height="205"></canvas>
+        </div>
+        <div class="eeprom-box">
+          <span class="sub">Zastosuj C125:</span>
+          <div class="row" style="margin-top:0;">
+            <button data-calib="1" class="sec" onclick="applyParkSettings(false)">Tylko RAM (C125)</button>
+            <button data-calib="1" class="warn" onclick="applyParkSettings(true)">Zapisz EEPROM (M500)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 5: MOTYWY LCD C11 -->
   <div id="tab-lcd" class="tab-panel">
     <div class="card">
       <div class="header-top">
@@ -2084,7 +2328,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
 
   window.switchTab = function (tabId) {
-    ["main", "level", "thermal", "lcd", "console"].forEach(function (id) {
+    ["main", "level", "thermal", "kinematics", "lcd", "console"].forEach(function (id) {
       document.getElementById("tabBtn-" + id).classList.toggle("active", id === tabId);
       document.getElementById("tab-" + id).classList.toggle("active", id === tabId);
     });
@@ -2097,6 +2341,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (tabId === "thermal") {
       drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", "Uruchom M306 T, aby zobaczyć krzywą grzania/chłodzenia i moc PWM.");
       drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", "Uruchom M303 E-1, aby zobaczyć przebieg oscylacji stołu i moc B@.");
+    }
+    if (tabId === "kinematics") {
+      updateKinPreview();
     }
     if (tabId === "lcd") {
       drawLcdPreviewCanvas();
@@ -3030,6 +3277,159 @@ PANEL_HTML = r"""<!DOCTYPE html>
     drawLcdPreviewCanvas();
   }
 
+  /* ===================== KINEMATYKA I PARK (C100-C125) ===================== */
+  function readOptNum(id) {
+    const raw = document.getElementById(id).value.trim();
+    if (raw === "") return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : NaN;
+  }
+
+  function readKinForm() {
+    return {
+      c100X: readOptNum("c100X"),
+      c100Y: readOptNum("c100Y"),
+      c100Z: readOptNum("c100Z"),
+      c101X: readOptNum("c101X"),
+      c101Y: readOptNum("c101Y"),
+      c101Z: readOptNum("c101Z"),
+      c102X: readOptNum("c102X"),
+      c102Y: readOptNum("c102Y"),
+      c125X: readOptNum("c125X"),
+      c125Y: readOptNum("c125Y"),
+      c125Z: readOptNum("c125Z"),
+    };
+  }
+
+  function validateKinClient(k) {
+    const req = ["c100X", "c100Y", "c101X", "c101Y", "c101Z", "c102X", "c102Y", "c125X", "c125Y", "c125Z"];
+    for (let i = 0; i < req.length; i++) {
+      if (k[req[i]] === null || Number.isNaN(k[req[i]])) {
+        return "Uzupełnij wszystkie wymagane pola liczbowe kinematyki i parkowania.";
+      }
+    }
+    if (k.c100Z !== null && Number.isNaN(k.c100Z)) return "Nieprawidłowa wartość C100 Min Z.";
+    if (!(k.c100X < k.c102X && k.c102X <= k.c101X)) {
+      return "Błąd relacji X: wymagane C100 Min X < Stół C102 X ≤ C101 Max X.";
+    }
+    if (!(k.c100Y < k.c102Y && k.c102Y <= k.c101Y)) {
+      return "Błąd relacji Y: wymagane C100 Min Y < Stół C102 Y ≤ C101 Max Y.";
+    }
+    if (k.c100Z !== null && !(k.c100Z < k.c101Z)) {
+      return "Błąd relacji Z: wymagane C100 Min Z < C101 Max Z.";
+    }
+    const zFloor = k.c100Z === null ? 0 : k.c100Z;
+    if (!(k.c100X <= k.c125X && k.c125X <= k.c101X)) {
+      return "C125 Park X poza zakresem fizycznym C100..C101 X.";
+    }
+    if (!(k.c100Y <= k.c125Y && k.c125Y <= k.c101Y)) {
+      return "C125 Park Y poza zakresem fizycznym C100..C101 Y.";
+    }
+    if (!(zFloor <= k.c125Z && k.c125Z <= k.c101Z)) {
+      return "C125 Park Z poza zakresem " + zFloor + ".." + k.c101Z + " mm.";
+    }
+    return "";
+  }
+
+  function drawKinEnvelopeCanvas(k, errMsg) {
+    const canvas = document.getElementById("kinEnvelopeCanvas");
+    if (!canvas) return;
+    const { ctx, w, h } = setupCanvasHiDpi(canvas, 205);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#0b0f17";
+    ctx.fillRect(0, 0, w, h);
+
+    if (!k || [k.c100X, k.c100Y, k.c101X, k.c101Y, k.c102X, k.c102Y, k.c125X, k.c125Y].some(function (v) { return v === null || Number.isNaN(v); })) {
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "12px sans-serif";
+      ctx.fillText("Brak poprawnych danych do podglądu geometrii.", 16, h / 2);
+      return;
+    }
+
+    const minX = Math.min(0, k.c100X, k.c125X) - 10;
+    const maxX = Math.max(250, k.c101X, k.c102X, k.c125X) + 15;
+    const minY = Math.min(0, k.c100Y, k.c125Y) - 10;
+    const maxY = Math.max(235, k.c101Y, k.c102Y, k.c125Y) + 15;
+    const padL = 36, padR = 16, padT = 18, padB = 22;
+    const pw = Math.max(40, w - padL - padR), ph = Math.max(40, h - padT - padB);
+    const scale = Math.min(pw / Math.max(1, maxX - minX), ph / Math.max(1, maxY - minY));
+    const drawW = (maxX - minX) * scale;
+    const drawH = (maxY - minY) * scale;
+    const ox = padL + (pw - drawW) / 2;
+    const oy = padT + (ph - drawH) / 2;
+    function tx(x) { return ox + (x - minX) * scale; }
+    function ty(y) { return oy + drawH - (y - minY) * scale; }
+
+    // Obszar fizyczny C100..C101
+    const fx0 = tx(k.c100X), fy1 = ty(k.c101Y);
+    const fw = Math.max(2, tx(k.c101X) - fx0), fh = Math.max(2, ty(k.c100Y) - fy1);
+    ctx.fillStyle = "rgba(59, 130, 246, 0.10)";
+    ctx.fillRect(fx0, fy1, fw, fh);
+    ctx.strokeStyle = "#3b82f6";
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(fx0, fy1, fw, fh);
+    ctx.setLineDash([]);
+
+    // Obszar uzytkowy stolu (0..C102)
+    const bx0 = tx(0), by1 = ty(k.c102Y);
+    const bw = Math.max(2, tx(k.c102X) - bx0), bh = Math.max(2, ty(0) - by1);
+    ctx.fillStyle = "rgba(34, 197, 94, 0.14)";
+    ctx.fillRect(bx0, by1, bw, bh);
+    ctx.strokeStyle = "#22c55e";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(bx0, by1, bw, bh);
+    ctx.lineWidth = 1;
+
+    // Etykiety granic
+    ctx.fillStyle = "#86efac";
+    ctx.font = "10.5px sans-serif";
+    ctx.fillText("Stół " + k.c102X + "×" + k.c102Y, bx0 + 5, by1 + 13);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText("Fiz. C101 (" + k.c101X + "," + k.c101Y + ")", fx0 + 5, fy1 - 4);
+
+    // Punkt parkowania C125
+    const px = tx(k.c125X), py = ty(k.c125Y);
+    ctx.strokeStyle = errMsg ? "#f87171" : "#fbbf24";
+    ctx.beginPath();
+    ctx.moveTo(px - 7, py); ctx.lineTo(px + 7, py);
+    ctx.moveTo(px, py - 7); ctx.lineTo(px, py + 7);
+    ctx.stroke();
+    ctx.fillStyle = errMsg ? "#ef4444" : "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(px, py, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#fde68a";
+    ctx.font = "11px sans-serif";
+    const pLbl = "Park (" + k.c125X + "," + k.c125Y + ", Z" + (k.c125Z ?? 0) + ")";
+    const alignRight = px > (ox + drawW * 0.65);
+    ctx.textAlign = alignRight ? "right" : "left";
+    ctx.fillText(pLbl, alignRight ? px - 8 : px + 8, Math.max(padT + 10, py - 6));
+    ctx.textAlign = "left";
+  }
+
+  window.updateKinPreview = function () {
+    const k = readKinForm();
+    const err = validateKinClient(k);
+    const msgEl = document.getElementById("kinValidationMsg");
+    const badge = document.getElementById("kinEnvelopeBadge");
+    if (err) {
+      msgEl.style.color = "var(--err-fg)";
+      msgEl.textContent = err;
+      badge.className = "badge err";
+      badge.textContent = "Niepoprawna geometria";
+    } else {
+      msgEl.style.color = "var(--ok-fg)";
+      msgEl.textContent =
+        "Relacje poprawne: C100 (" + k.c100X + "," + k.c100Y + (k.c100Z !== null ? "," + k.c100Z : "") +
+        ") | Stół " + k.c102X + "×" + k.c102Y +
+        " | Max " + k.c101X + "×" + k.c101Y + "×" + k.c101Z;
+      badge.className = "badge ok";
+      badge.textContent = "Stół: " + k.c102X + "×" + k.c102Y + " | Fiz.: " + k.c101X + "×" + k.c101Y + "×" + k.c101Z;
+    }
+    drawKinEnvelopeCanvas(k, err);
+  };
+
   /* ===================== TABELE POROWNAWCZE ===================== */
   function renderCompareTable(targetId, keys, before, after) {
     const wrap = document.getElementById(targetId);
@@ -3214,6 +3614,30 @@ PANEL_HTML = r"""<!DOCTYPE html>
         if (data.m304[k] !== undefined) document.getElementById("pid" + k).value = data.m304[k];
       });
     }
+    if (data.c100) {
+      if (data.c100.X !== undefined && data.c100.X !== null) document.getElementById("c100X").value = data.c100.X;
+      if (data.c100.Y !== undefined && data.c100.Y !== null) document.getElementById("c100Y").value = data.c100.Y;
+      document.getElementById("c100Z").value = (data.c100.Z !== undefined && data.c100.Z !== null) ? data.c100.Z : "";
+    }
+    if (data.c101) {
+      ["X", "Y", "Z"].forEach(function (k) {
+        if (data.c101[k] !== undefined && data.c101[k] !== null) document.getElementById("c101" + k).value = data.c101[k];
+      });
+    }
+    if (data.c102) {
+      ["X", "Y"].forEach(function (k) {
+        if (data.c102[k] !== undefined && data.c102[k] !== null) document.getElementById("c102" + k).value = data.c102[k];
+      });
+    }
+    if (data.c125) {
+      ["X", "Y", "Z"].forEach(function (k) {
+        if (data.c125[k] !== undefined && data.c125[k] !== null) document.getElementById("c125" + k).value = data.c125[k];
+      });
+    }
+    if (data.c104 && data.c104.T !== undefined && data.c104.T !== null) {
+      document.getElementById("c104T").value = data.c104.T;
+    }
+    updateKinPreview();
   }
 
   /* ===================== AKCJE UZYTKOWNIKA ===================== */
@@ -3389,6 +3813,80 @@ PANEL_HTML = r"""<!DOCTYPE html>
       saveEeprom: !!saveEeprom,
     });
   };
+  window.toggleC104Panel = function () {
+    const show = document.getElementById("c104UnlockToggle").checked;
+    document.getElementById("c104Panel").style.display = show ? "block" : "none";
+  };
+  window.applyC104 = function (saveEeprom) {
+    const temp = Number(document.getElementById("c104T").value);
+    const ackPtfe = document.getElementById("c104ConfirmPtfe").checked;
+    if (!Number.isFinite(temp) || temp < 200 || temp > 320) {
+      showBanner("Podaj limit C104 w zakresie 200..320°C.", "err");
+      return;
+    }
+    if (temp > 260 && !ackPtfe) {
+      showBanner("Limit > 260°C jest niebezpieczny dla rurki PTFE — zaznacz potwierdzenie All-Metal.", "err");
+      return;
+    }
+    if (temp > 260 && !confirm("UWAGA PTFE: Ustawienie limitu hotendu C104 T" + Math.round(temp) + "°C (> 260°C) wymaga łącznika All-Metal. Kontynuować?")) {
+      return;
+    }
+    if (saveEeprom && !confirm("Zapisać nowy limit C104 T" + Math.round(temp) + "°C na stałe w EEPROM (M500)?")) {
+      return;
+    }
+    postAction("apply_c104", {
+      T: Math.round(temp),
+      allowAbovePtfe: ackPtfe,
+      saveEeprom: !!saveEeprom,
+    });
+  };
+  window.resetDefaultEnder3V2Kin = function () {
+    document.getElementById("c100X").value = 0;
+    document.getElementById("c100Y").value = 0;
+    document.getElementById("c100Z").value = "";
+    document.getElementById("c101X").value = 248;
+    document.getElementById("c101Y").value = 231;
+    document.getElementById("c101Z").value = 250;
+    document.getElementById("c102X").value = 230;
+    document.getElementById("c102Y").value = 230;
+    document.getElementById("c125X").value = 240;
+    document.getElementById("c125Y").value = 221;
+    document.getElementById("c125Z").value = 20;
+    updateKinPreview();
+    showBanner("Wstawiono bazowe wymiary MRiscoC Ender 3 V2 (jeszcze nie wysłano na drukarkę).", "info");
+  };
+  window.exportC10AndSwitch = function () {
+    switchTab("console");
+    postAction("export_c10");
+  };
+  window.applyKinematics = function (saveEeprom) {
+    const k = readKinForm();
+    const err = validateKinClient(k);
+    if (err) { showBanner(err, "err"); return; }
+    if (saveEeprom && !confirm("Zapisać limity kinematyczne C100–C102 trwale do EEPROM (M500)? Upewnij się, że masz najpierw kopię C10.")) {
+      return;
+    }
+    k.saveEeprom = !!saveEeprom;
+    postAction("apply_kinematics", k);
+  };
+  window.applyParkSettings = function (saveEeprom) {
+    const k = readKinForm();
+    const err = validateKinClient(k);
+    if (err) { showBanner(err, "err"); return; }
+    if (saveEeprom && !confirm("Zapisać punkt parkowania C125 trwale do EEPROM (M500)?")) {
+      return;
+    }
+    k.saveEeprom = !!saveEeprom;
+    postAction("apply_park", k);
+  };
+  window.testParkHead = function () {
+    const k = readKinForm();
+    const err = validateKinClient(k);
+    if (err) { showBanner(err, "err"); return; }
+    k.applyC125 = document.getElementById("parkApplyC125").checked;
+    k.homeFirst = document.getElementById("parkHomeFirst").checked;
+    postAction("test_park", k);
+  };
   window.loadSelectedLcdPreset = function () {
     const key = document.getElementById("lcdPresetSelect").value;
     const preset = lcdPresets[key];
@@ -3467,6 +3965,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     drawTrammingCanvas(lastTramResult);
     drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", "Uruchom M306 T...");
     drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", "Uruchom M303 E-1...");
+    updateKinPreview();
     drawLcdPreviewCanvas();
   });
 
@@ -3726,6 +4225,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    updateKinPreview();
     postAction("init");
   });
 })();
@@ -3972,6 +4472,22 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         if msg_type == "pid_apply":
             self._spawn_worker(self._handle_pid_apply, payload)
+            return
+
+        if msg_type == "apply_kinematics":
+            self._spawn_worker(self._handle_apply_kinematics, payload)
+            return
+
+        if msg_type == "apply_park":
+            self._spawn_worker(self._handle_apply_park, payload)
+            return
+
+        if msg_type == "test_park":
+            self._spawn_worker(self._handle_test_park, payload)
+            return
+
+        if msg_type == "apply_c104":
+            self._spawn_worker(self._handle_apply_c104, payload)
             return
 
         if msg_type == "save_eeprom":
@@ -4826,6 +5342,138 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({"type": "m503_data", "data": parsed})
         where = "i zapisano do EEPROM (M500)" if save_eeprom else "w pamięci RAM (bez M500)"
         self._safe_post({"type": "notice", "level": "ok", "text": f"Parametry Bed PID ({cmd}) ustawione {where}."})
+
+    def _apply_steps_and_refresh_m503(
+        self,
+        task_name: str,
+        steps: list[tuple[str, float, int]],
+        save_eeprom: bool,
+        ok_label: str,
+        err_prefix: str,
+    ) -> bool:
+        full_steps = list(steps)
+        if save_eeprom:
+            full_steps.append(("M500", 20.0, 20000))
+        full_steps.append(("M503", 20.0, 20000))
+
+        ok, snaps, err = self._run_calib_steps(task_name, full_steps)
+        if not ok:
+            self._safe_post({"type": "notice", "level": "err", "text": f"{err_prefix}: {err}"})
+            return False
+        parsed = parse_m503_output(str(snaps[-1].get("output", "")))
+        with self._state_lock:
+            self._last_m503 = parsed
+        self._safe_post({"type": "m503_data", "data": parsed})
+        where = "i zapisano w EEPROM (M500)" if save_eeprom else "w pamięci RAM (bez M500)"
+        self._safe_post({"type": "notice", "level": "ok", "text": f"{ok_label} {where}."})
+        return True
+
+    def _merged_kinematics_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        merged = dict(payload) if isinstance(payload, dict) else {}
+        with self._state_lock:
+            cached = copy.deepcopy(self._last_m503) if self._last_m503 else None
+        ref = cached if cached else parse_m503_output("")
+        merged.setdefault("c100X", ref["c100"].get("X", 0.0))
+        merged.setdefault("c100Y", ref["c100"].get("Y", 0.0))
+        if ref["c100"].get("Z") is not None:
+            merged.setdefault("c100Z", ref["c100"].get("Z"))
+        merged.setdefault("c101X", ref["c101"].get("X", 248.0))
+        merged.setdefault("c101Y", ref["c101"].get("Y", 231.0))
+        merged.setdefault("c101Z", ref["c101"].get("Z", 250.0))
+        merged.setdefault("c102X", ref["c102"].get("X", 230.0))
+        merged.setdefault("c102Y", ref["c102"].get("Y", 230.0))
+        merged.setdefault("c125X", ref["c125"].get("X", 240.0))
+        merged.setdefault("c125Y", ref["c125"].get("Y", 221.0))
+        merged.setdefault("c125Z", ref["c125"].get("Z", 20.0))
+        return merged
+
+    def _handle_apply_kinematics(self, payload: dict[str, Any]) -> None:
+        merged = self._merged_kinematics_payload(payload)
+        valid, clean, err = validate_kinematics_config(merged, require_park=False)
+        if not valid:
+            self._safe_post({"type": "notice", "level": "err", "text": err})
+            return
+        save_eeprom = bool(merged.get("saveEeprom", False))
+        steps = [
+            (clean["c100Cmd"], 20.0, 15000),
+            (clean["c101Cmd"], 20.0, 15000),
+            (clean["c102Cmd"], 20.0, 15000),
+        ]
+        self._apply_steps_and_refresh_m503(
+            "Zapis kinematyki C100–C102",
+            steps,
+            save_eeprom,
+            f"Ustawiono granice ({clean['c100Cmd']}, {clean['c101Cmd']}, {clean['c102Cmd']})",
+            "Błąd zapisu kinematyki C100–C102",
+        )
+
+    def _handle_apply_park(self, payload: dict[str, Any]) -> None:
+        merged = self._merged_kinematics_payload(payload)
+        valid, clean, err = validate_kinematics_config(merged, require_park=True)
+        if not valid:
+            self._safe_post({"type": "notice", "level": "err", "text": err})
+            return
+        save_eeprom = bool(merged.get("saveEeprom", False))
+        self._apply_steps_and_refresh_m503(
+            "Zapis parkowania C125",
+            [(clean["c125Cmd"], 20.0, 15000)],
+            save_eeprom,
+            f"Ustawiono punkt parkowania ({clean['c125Cmd']})",
+            "Błąd zapisu parkowania C125",
+        )
+
+    def _handle_test_park(self, payload: dict[str, Any]) -> None:
+        merged = self._merged_kinematics_payload(payload)
+        valid, clean, err = validate_kinematics_config(merged, require_park=True)
+        if not valid:
+            self._safe_post({"type": "notice", "level": "err", "text": err})
+            return
+
+        apply_c125 = bool(merged.get("applyC125", True))
+        home_first = bool(merged.get("homeFirst", True))
+        steps: list[tuple[str, float, int]] = []
+        if apply_c125:
+            steps.append((clean["c125Cmd"], 20.0, 15000))
+        if home_first:
+            steps.append(("G28", 190.0, 180000))
+        steps.append(("G27 P2", 65.0, 60000))
+
+        ok, snaps, step_err = self._run_calib_steps("Test parkowania (G27 P2)", steps)
+        if not ok:
+            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd testu parkowania G27 P2: {step_err}"})
+            return
+
+        park_out = str(snaps[-1].get("output", ""))
+        if "head cannot be parked" in park_out.lower():
+            self._safe_post({
+                "type": "notice",
+                "level": "err",
+                "text": "G27 P2 odrzucone przez Marlina („Head cannot be parked”) — wykonaj najpierw bazowanie G28.",
+            })
+            return
+
+        self._safe_post({
+            "type": "notice",
+            "level": "ok",
+            "text": f"Test parkowania G27 P2 zakończony pomyślnie (cel: {clean['c125Cmd']}).",
+        })
+
+    def _handle_apply_c104(self, payload: dict[str, Any]) -> None:
+        temp_raw = payload.get("T")
+        allow_above = bool(payload.get("allowAbovePtfe", False))
+        save_eeprom = bool(payload.get("saveEeprom", False))
+        ok_t, temp, err = validate_c104_temp(temp_raw, allow_above_ptfe=allow_above)
+        if not ok_t:
+            self._safe_post({"type": "notice", "level": "err", "text": err})
+            return
+        cmd = f"C104 U1 T{temp}"
+        self._apply_steps_and_refresh_m503(
+            "Ustawienie limitu hotendu C104",
+            [(cmd, 20.0, 15000)],
+            save_eeprom,
+            f"Ustawiono limit hotendu {cmd}",
+            "Błąd ustawiania limitu C104",
+        )
 
     def _handle_save_eeprom(self) -> None:
         ok, snaps, err = self._run_calib_steps("Zapis EEPROM (M500)", [("M500", 20.0, 20000), ("M503", 20.0, 20000)])
