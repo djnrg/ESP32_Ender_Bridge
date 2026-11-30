@@ -1,11 +1,11 @@
 # MRiscoC Ender 3 V2 Bridge — Plugin dla OrcaSlicer 2.5.2
 
-Wersjonowany plugin Pythona (`v1.2.0`, wyłącznie biblioteka standardowa Pythona) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.2.2-etap3`) przez asynchroniczne HTTP REST API na porcie `80`.
+Wersjonowany plugin Pythona (`v1.2.1`, wyłącznie biblioteka standardowa Pythona) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.2.2-etap3`) przez asynchroniczne HTTP REST API na porcie `80`.
 
-## Funkcje (`v1.2.0`)
+## Funkcje (`v1.2.1`)
 - Zakładka **MRiscoC Panel** (`PagesPluginCapabilityBase`, 5 zakładek):
   - **Sterowanie i Wykres:**
-    - Pasek połączenia z hostem (`http://ender3v2.local` z szybkim rozwiązywaniem IPv4 i fallbackiem na `http://192.168.0.205`, zapis konfiguracji przez `get_config()` / `save_config()`).
+    - Pasek połączenia z hostem (`http://ender3v2.local` z szybkim rozwiązywaniem IPv4, rozwijanymi opcjami `Fallback HTTP` i interwału odświeżania `1..10 s`, odpornością na chwilowe przerwy Wi-Fi w `exec_command` oraz samoznikającym/zamykalnym banerem statusu; zapis konfiguracji przez `get_config()` / `save_config()`).
     - Telemetria na żywo co 2 s: status USB drukarki, temperatury dyszy i stołu, postęp zapisu SD, wersja FW, RSSI Wi-Fi, wolny PSRAM/LittleFS, licznik `Resend`, liczniki USB `Drop/Err`.
     - Interaktywny wykres `<canvas>` temperatur rzeczywistych i nastaw (setpoint) z oknami `5 / 15 / 30 min`, auto-skalowaniem osi Y i podpowiedzią po najechaniu.
     - Edytowalne i zapisywane lokalnie presety grzania filamentów (domyślnie `PLA 205/60`, `PETG 235/80`, `PCTG 255/85`, `TPU-87A 225/50`, `Schłodź 0/0`) z ostrzeżeniem termicznym `> 260°C` (PTFE).

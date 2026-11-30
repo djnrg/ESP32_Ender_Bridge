@@ -4,7 +4,7 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "MRiscoC Ender 3 V2 Bridge"
-# version = "1.2.0"
+# version = "1.2.1"
 # description = "Sterowanie Ender 3 V2 (MRiscoC), wykresy live, UBL/Tramming/BLTouch/MPC/PID, motywy LCD C11 i konsola"
 # author = "djnrg"
 # ///
@@ -221,10 +221,16 @@ def normalize_host_url(raw: str) -> str:
     text = (raw or "").strip().rstrip("/")
     if not text:
         return ""
-    if not text.startswith(("http://", "https://")):
+    if "://" not in text:
         text = "http://" + text
     parsed = urllib.parse.urlparse(text)
-    if not parsed.netloc:
+    if parsed.scheme not in ("http", "https"):
+        return ""
+    if not parsed.hostname or any(ch.isspace() for ch in parsed.netloc):
+        return ""
+    try:
+        _ = parsed.port
+    except ValueError:
         return ""
     return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
 
@@ -977,9 +983,19 @@ class BridgeHttpClient:
         deadline = time.monotonic() + timeout_s
         poll_delay = 0.15
         last_out_len = -1
+        consec_net_errors = 0
 
         while time.monotonic() < deadline:
-            _, snap = self.request_json("GET", f"/api/bridge/exec?id={exec_id}", timeout=5.0)
+            try:
+                _, snap = self.request_json("GET", f"/api/bridge/exec?id={exec_id}", timeout=5.0)
+                consec_net_errors = 0
+            except BridgeConnectionError:
+                consec_net_errors += 1
+                if consec_net_errors >= 5 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.35)
+                continue
+
             if isinstance(snap, dict):
                 state = snap.get("state")
                 if on_progress is not None:
@@ -1242,7 +1258,26 @@ PANEL_HTML = r"""<!DOCTYPE html>
     font-size: 12px;
     display: none;
   }
-  .banner.show { display: block; }
+  .banner.show {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .banner-close {
+    background: transparent;
+    color: inherit;
+    border: 0;
+    padding: 0 5px;
+    font-size: 15px;
+    line-height: 1.1;
+    opacity: 0.75;
+    flex-shrink: 0;
+  }
+  .banner-close:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    opacity: 1;
+  }
   .banner.info { background: #16243b; color: #93c5fd; border: 1px solid #264270; }
   .banner.ok { background: var(--ok-bg); color: var(--ok-fg); border: 1px solid #205739; }
   .banner.err { background: var(--err-bg); color: var(--err-fg); border: 1px solid #6b2430; }
@@ -1418,18 +1453,32 @@ PANEL_HTML = r"""<!DOCTYPE html>
       <button class="chip" onclick="setHostPreset('http://ender3v2.local')">ender3v2.local</button>
       <button class="chip" onclick="setHostPreset('http://192.168.0.205')">192.168.0.205</button>
       <button onclick="saveHost()">Zapisz i połącz</button>
+      <button class="chip" id="connOptsBtn" onclick="toggleConnOpts()">Opcje ▾</button>
       <button class="sec" onclick="postAction('refresh')">Odśwież</button>
       <button class="sec" onclick="execCmd('G28')">G28</button>
       <button class="sec" onclick="execCmd('M84')">M84</button>
       <button class="warn" onclick="execCmd('C108')">C108</button>
       <button class="danger" onclick="sendPreset(0, 0)">Stop Grzania</button>
     </div>
+    <div id="connOptsWrap" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid var(--card-border);">
+      <div class="row">
+        <span class="sub">Fallback HTTP:</span>
+        <input id="fallbackHostInput" type="text" class="grow" placeholder="opcjonalnie, np. http://192.168.0.205 (puste = wyłącz)" value="http://192.168.0.205">
+        <span class="sub">Odświeżanie (s):</span>
+        <input id="pollIntervalInput" type="number" class="num-in" min="1" max="10" step="0.5" value="2">
+        <button onclick="saveHost()">Zastosuj opcje</button>
+      </div>
+      <div class="sub" style="margin-top:4px;">Własny host spoza <code>ender3v2.local</code> / <code>192.168.0.205</code> wymaga też dopisania w <code>orca.request_permissions(network=[...])</code>.</div>
+    </div>
     <progress id="sdProg" value="0" max="100"></progress>
     <div id="calibBar" class="calib-bar">
       <span id="calibStepText">Kalibracja w toku...</span>
       <button class="warn" onclick="execCmd('C108')">Wyślij C108</button>
     </div>
-    <div id="statusBanner" class="banner info"></div>
+    <div id="statusBanner" class="banner info">
+      <span id="statusBannerText"></span>
+      <button type="button" class="banner-close" onclick="dismissBanner()" title="Ukryj komunikat" aria-label="Ukryj komunikat">&times;</button>
+    </div>
   </div>
 
   <div class="tabs">
@@ -2000,6 +2049,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
   let lcdElements = [];
   let lcdPresets = {};
   let lcdTheme = {};
+  let bannerSource = "";
+  let bridgeWasOffline = false;
+  let lastBridgeErr = "";
 
   function postAction(type, data) {
     const payload = Object.assign({ type: type }, data || {});
@@ -2009,16 +2061,27 @@ PANEL_HTML = r"""<!DOCTYPE html>
   }
   window.postAction = postAction;
 
-  function showBanner(msg, level) {
+  function showBanner(msg, level, source) {
     const el = document.getElementById("statusBanner");
+    const txt = document.getElementById("statusBannerText");
     if (!msg) {
       el.className = "banner";
-      el.textContent = "";
+      txt.textContent = "";
+      bannerSource = "";
       return;
     }
-    el.textContent = msg;
+    bannerSource = source || "manual";
+    txt.textContent = msg;
     el.className = "banner show " + (level || "info");
   }
+  window.dismissBanner = function () { showBanner(""); };
+  window.toggleConnOpts = function () {
+    const wrap = document.getElementById("connOptsWrap");
+    const btn = document.getElementById("connOptsBtn");
+    const open = wrap.style.display === "none";
+    wrap.style.display = open ? "block" : "none";
+    btn.textContent = open ? "Opcje ▴" : "Opcje ▾";
+  };
 
   window.switchTab = function (tabId) {
     ["main", "level", "thermal", "lcd", "console"].forEach(function (id) {
@@ -3022,8 +3085,16 @@ PANEL_HTML = r"""<!DOCTYPE html>
       sdBadge.textContent = "SD: --";
       sdBadge.className = "badge warn";
       sysMeta.textContent = "Docelowy host: " + (msg.effectiveHost || msg.configuredHost || "--");
-      if (msg.error) showBanner("Brak połączenia z mostkiem: " + msg.error, "err");
+      bridgeWasOffline = true;
+      if (msg.error) showBanner("Brak połączenia z mostkiem: " + msg.error, "err", "bridge_offline");
       return;
+    }
+
+    if (bridgeWasOffline) {
+      bridgeWasOffline = false;
+      if (bannerSource === "bridge_offline") {
+        showBanner("", "info", "bridge_offline");
+      }
     }
 
     const st = msg.status || {};
@@ -3082,8 +3153,17 @@ PANEL_HTML = r"""<!DOCTYPE html>
       " | Resend: " + (st.resendTotal || 0) +
       " | USB Drop/Err: " + (st.usbRxDrop || 0) + "/" + (st.usbRxErr || 0);
 
-    if (st.lastError) {
-      showBanner("Ostatni błąd mostka: " + st.lastError, "err");
+    const bridgeErr = st.lastError ? String(st.lastError) : "";
+    if (bridgeErr) {
+      if (bridgeErr !== lastBridgeErr) {
+        showBanner("Ostatni błąd mostka: " + bridgeErr, "err", "bridge_last_err");
+      }
+      lastBridgeErr = bridgeErr;
+    } else {
+      lastBridgeErr = "";
+      if (bannerSource === "bridge_last_err") {
+        showBanner("", "info", "bridge_last_err");
+      }
     }
   }
 
@@ -3140,9 +3220,15 @@ PANEL_HTML = r"""<!DOCTYPE html>
   window.setHostPreset = function (url) { document.getElementById("hostInput").value = url; };
   window.saveHost = function () {
     const val = document.getElementById("hostInput").value.trim();
+    const fb = document.getElementById("fallbackHostInput").value.trim();
+    const ivRaw = Number(document.getElementById("pollIntervalInput").value);
     if (!val) { showBanner("Podaj adres hosta ESP32.", "err"); return; }
+    if (!Number.isFinite(ivRaw) || ivRaw < 1 || ivRaw > 10) {
+      showBanner("Interwał odświeżania musi mieścić się w zakresie 1..10 s.", "err");
+      return;
+    }
     showBanner("Zapisywanie hosta i test połączenia...", "info");
-    postAction("save_config", { host: val });
+    postAction("save_config", { host: val, fallbackHost: fb, pollInterval: ivRaw });
   };
   window.sendPreset = function (hotend, bed) { postAction("set_temps", { hotend: hotend, bed: bed }); };
   window.setSingleTemp = function (kind) {
@@ -3390,6 +3476,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       if (msg.type === "config") {
         if (msg.host) document.getElementById("hostInput").value = msg.host;
+        if (typeof msg.fallbackHost === "string") document.getElementById("fallbackHostInput").value = msg.fallbackHost;
+        if (typeof msg.pollInterval === "number" && Number.isFinite(msg.pollInterval)) {
+          document.getElementById("pollIntervalInput").value = String(msg.pollInterval);
+        }
         if (typeof msg.filterTemp === "boolean") document.getElementById("filterTempChk").checked = msg.filterTemp;
         if (Array.isArray(msg.presets)) {
           presetsState = msg.presets;
@@ -3765,6 +3855,8 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 self._ui_ready = True
                 self._console_last_seq = 0
                 host = self._host
+                fallback_host = self._fallback_host
+                poll_interval = self._poll_interval
                 presets = copy.deepcopy(self._presets)
                 lcd_theme = copy.deepcopy(self._lcd_theme)
                 history = list(self._temp_history)
@@ -3773,6 +3865,8 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "config",
                 "host": host,
+                "fallbackHost": fallback_host,
+                "pollInterval": poll_interval,
                 "presets": presets,
                 "lcdTheme": lcd_theme,
                 "lcdElements": LCD_ELEMENTS,
@@ -3791,7 +3885,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             return
 
         if msg_type == "save_config":
-            self._spawn_worker(self._handle_save_config, str(payload.get("host", "")))
+            self._spawn_worker(self._handle_save_config, payload)
             return
 
         if msg_type == "preset":
@@ -3940,8 +4034,15 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({"type": "calib_busy", "busy": False, "task": task_name, "step": ""})
             self._wake_event.set()
 
-    def _handle_save_config(self, raw_host: str) -> None:
-        new_host = normalize_host_url(raw_host)
+    def _handle_save_config(self, raw_payload: dict[str, Any] | str) -> None:
+        if isinstance(raw_payload, str):
+            payload: dict[str, Any] = {"host": raw_payload}
+        elif isinstance(raw_payload, dict):
+            payload = raw_payload
+        else:
+            payload = {}
+
+        new_host = normalize_host_url(str(payload.get("host", "")))
         if not new_host:
             self._safe_post({
                 "type": "notice",
@@ -3952,13 +4053,58 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         cfg = _load_cfg_dict(self, self.get_default_config())
         cfg["host"] = new_host
-        cfg["fallback_host"] = DEFAULT_FALLBACK_HOST if new_host == DEFAULT_HOST else ""
+
+        if "fallbackHost" in payload:
+            raw_fb = str(payload.get("fallbackHost", "")).strip()
+            if raw_fb:
+                new_fb = normalize_host_url(raw_fb)
+                if not new_fb:
+                    self._safe_post({
+                        "type": "notice",
+                        "level": "err",
+                        "text": "Nieprawidłowy adres fallback HTTP.",
+                    })
+                    return
+                cfg["fallback_host"] = new_fb
+            else:
+                cfg["fallback_host"] = ""
+        else:
+            cfg["fallback_host"] = DEFAULT_FALLBACK_HOST if new_host == DEFAULT_HOST else ""
+
+        if "pollInterval" in payload and payload.get("pollInterval") is not None:
+            try:
+                iv = float(payload["pollInterval"])
+            except (TypeError, ValueError):
+                self._safe_post({
+                    "type": "notice",
+                    "level": "err",
+                    "text": "Nieprawidłowy interwał odświeżania (dozwolone 1..10 s).",
+                })
+                return
+            cfg["poll_interval"] = max(1.0, min(10.0, iv))
+
         ok = self.save_config(json.dumps(cfg))
         self._apply_config(cfg)
-        self._safe_post({"type": "config", "host": new_host, "presets": self._presets})
+        with self._state_lock:
+            eff_host = self._host
+            eff_fb = self._fallback_host
+            eff_iv = self._poll_interval
+            eff_presets = copy.deepcopy(self._presets)
+        self._safe_post({
+            "type": "config",
+            "host": eff_host,
+            "fallbackHost": eff_fb,
+            "pollInterval": eff_iv,
+            "presets": eff_presets,
+        })
         self._safe_post({"type": "console", "reset": True, "entries": []})
         if ok:
-            self._safe_post({"type": "notice", "level": "ok", "text": f"Zapisano host: {new_host}"})
+            fb_info = eff_fb or "wyłączony"
+            self._safe_post({
+                "type": "notice",
+                "level": "ok",
+                "text": f"Zapisano konfigurację: {eff_host} (fallback: {fb_info}, co {eff_iv:g} s)",
+            })
         else:
             self._safe_post({"type": "notice", "level": "err", "text": "Nie udało się zapisać konfiguracji na dysk."})
         self._wake_event.set()
