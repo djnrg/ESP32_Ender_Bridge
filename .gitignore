@@ -6,4 +6,6 @@
 .vscode/ipch
 include/secrets.h
 *.bin
+__pycache__/
+*.py[cod]
 
