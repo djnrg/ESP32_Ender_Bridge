@@ -19,6 +19,8 @@ struct BridgeTelemetry {
     uint32_t lastTransferBytes = 0;
     uint32_t lastTransferMs = 0;
     float lastTransferKbps = 0.0f;
+    uint32_t usbRxDropped = 0;
+    uint32_t usbRxErrors = 0;
 };
 
 enum class BridgeUploadState {

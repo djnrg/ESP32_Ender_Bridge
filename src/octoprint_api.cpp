@@ -285,6 +285,8 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
       <button class="sec" onclick="sendCmd(['M104 S200','M140 S60'])">Grzej PLA (200/60)</button>
       <button class="danger" onclick="sendCmd(['M104 S0','M140 S0'])">Wylacz grzalki</button>
       <button class="sec" onclick="sendCmd('M84')">Wylacz silniki (M84)</button>
+      <button class="sec" onclick="sendCmd(['G28','C35'])">Poziomuj rogi (C35)</button>
+      <button class="sec" onclick="sendCmd('C108')">Potwierdz LCD (C108)</button>
     </div>
     <div class="row">
       <input id="gcodeIn" placeholder="Wpisz komende G-code (np. G1 Z10 F600)" onkeydown="if(event.key==='Enter')sendCustom()">
@@ -400,6 +402,8 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         doc["lastTransferBytes"] = tel.lastTransferBytes;
         doc["lastTransferMs"] = tel.lastTransferMs;
         doc["lastTransferKbps"] = roundf(tel.lastTransferKbps * 100.0f) / 100.0f;
+        doc["usbRxDrop"] = tel.usbRxDropped;
+        doc["usbRxErr"] = tel.usbRxErrors;
         String out;
         serializeJson(doc, out);
         request->send(200, "application/json", out);

@@ -11,8 +11,8 @@ namespace {
 
 constexpr size_t MAX_PSRAM_GCODE_BYTES = 6 * 1024 * 1024; // 6 MB z 8 MB PSRAM
 constexpr size_t CMD_QUEUE_MAX = 32;
-constexpr size_t EXEC_SLOTS = 16;
-constexpr size_t EXEC_BUF_BYTES = 16384;        // 16 KB na odpowiedz transakcji (16 * 16 KB = 256 KB w PSRAM)
+constexpr size_t EXEC_SLOTS = 10;
+constexpr size_t EXEC_BUF_BYTES = 65536;        // 64 KB na odpowiedz transakcji (10 * 64 KB = 640 KB w PSRAM)
 constexpr uint8_t SD_MAX_IN_FLIGHT_LINES = 3;   // Maks. liczba linii w oknie
 constexpr uint16_t SD_MAX_IN_FLIGHT_BYTES = 56; // Bezpieczny limit nawet dla 64B/128B bufora RX Marlina podczas zapisu SD
 constexpr size_t SD_TX_BATCH_MAX = 240;         // Maks. rozmiar paczki USB sendRaw()
@@ -184,7 +184,7 @@ bool isLongCommand(const char* cmd) {
     }
 
     if (letter == 'G') {
-        return code == 27 || code == 28 || code == 29;
+        return code == 27 || code == 28 || code == 29 || code == 30 || code == 35;
     }
     if (letter == 'C') {
         return code == 35;
@@ -270,11 +270,12 @@ void startWaitingCmd(ActiveCmdKind kind, bool isLong, uint32_t customTimeoutMs, 
     g_marlin.cmdLastActivityMs = now;
 
     if (customTimeoutMs > 0) {
-        uint32_t clamped = customTimeoutMs;
-        if (clamped < 1000) clamped = 1000;
-        if (clamped > 300000) clamped = 300000;
-        g_marlin.activeCmdInactivityMs = clamped;
-        g_marlin.activeCmdMaxMs = clamped;
+        uint32_t clampedMax = customTimeoutMs;
+        if (clampedMax < 1000) clampedMax = 1000;
+        if (clampedMax > 1200000) clampedMax = 1200000;
+        uint32_t clampedInact = (clampedMax > 300000) ? 300000 : clampedMax;
+        g_marlin.activeCmdInactivityMs = clampedInact;
+        g_marlin.activeCmdMaxMs = clampedMax;
     } else if (isLong) {
         g_marlin.activeCmdInactivityMs = BridgeConfig::MARLIN_LONG_CMD_TIMEOUT_MS;
         g_marlin.activeCmdMaxMs = BridgeConfig::MARLIN_LONG_CMD_TIMEOUT_MS;
@@ -908,11 +909,16 @@ void MarlinBridge::update() {
             pushConsole(ConsoleDir::RX, line, now);
         }
 
-        Serial.printf("[ENDER -> ESP] %s\n", line);
+        // Nie blokuj Core 1 na 115200 UART przy duzych zrzutach (np. M503 po USB 250000)
+        if (Serial.availableForWrite() > 80) {
+            Serial.printf("[ENDER -> ESP] %s\n", line);
+        }
 
         if (g_marlin.waitingForCmdOk) {
-            if (isBusy || (g_marlin.activeCmdIsLong && !isOk && isTempLine)) {
-                g_marlin.cmdLastActivityMs = now;
+            uint32_t eventNow = millis();
+            bool hasProgressData = (g_marlin.activeCmdIsLong && !isOk && !isErr);
+            if (isBusy || hasProgressData) {
+                g_marlin.cmdLastActivityMs = eventNow;
             }
 
             if (g_marlin.activeCmdKind == ActiveCmdKind::EXEC_CMD) {
@@ -922,12 +928,12 @@ void MarlinBridge::update() {
                         appendExecLineLocked(*slot, line);
                         if (isOk) {
                             slot->state = BridgeExecState::DONE;
-                            slot->finishedMs = now;
+                            slot->finishedMs = eventNow;
                         } else if (isErr) {
                             slot->state = BridgeExecState::ERROR;
                             strncpy(slot->error, line, sizeof(slot->error) - 1);
                             slot->error[sizeof(slot->error) - 1] = '\0';
-                            slot->finishedMs = now;
+                            slot->finishedMs = eventNow;
                         }
                     }
                     xSemaphoreGive(g_marlin.mutex);
@@ -1008,21 +1014,26 @@ void MarlinBridge::update() {
 
     // Oczekiwanie na zakonczenie aktywnej komendy (wstrzymuje M105!)
     if (g_marlin.waitingForCmdOk) {
-        bool inactivityTimedOut = (now - g_marlin.cmdLastActivityMs >= g_marlin.activeCmdInactivityMs);
-        bool maxTimedOut = (now - g_marlin.cmdSentMs >= g_marlin.activeCmdMaxMs);
+        uint32_t checkNow = millis();
+        bool inactivityTimedOut = (static_cast<int32_t>(checkNow - g_marlin.cmdLastActivityMs) >=
+                                   static_cast<int32_t>(g_marlin.activeCmdInactivityMs));
+        bool maxTimedOut = (static_cast<int32_t>(checkNow - g_marlin.cmdSentMs) >=
+                            static_cast<int32_t>(g_marlin.activeCmdMaxMs));
         if (inactivityTimedOut || maxTimedOut) {
-            Serial.printf("[MARLIN] Timeout komendy (kind=%d, execId=%lu, totalMs=%lu)\n",
+            Serial.printf("[MARLIN] Timeout komendy (kind=%d, execId=%lu, totalMs=%lu, inact=%d, max=%d)\n",
                           static_cast<int>(g_marlin.activeCmdKind),
                           static_cast<unsigned long>(g_marlin.activeExecId),
-                          static_cast<unsigned long>(now - g_marlin.cmdSentMs));
-            pushConsole(ConsoleDir::INFO, "[TIMEOUT] Brak odpowiedzi ok z Marlina", now);
+                          static_cast<unsigned long>(checkNow - g_marlin.cmdSentMs),
+                          inactivityTimedOut ? 1 : 0,
+                          maxTimedOut ? 1 : 0);
+            pushConsole(ConsoleDir::INFO, "[TIMEOUT] Brak odpowiedzi ok z Marlina", checkNow);
 
             if (g_marlin.activeCmdKind == ActiveCmdKind::EXEC_CMD && g_marlin.activeExecId > 0) {
                 if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                     ExecSlot* slot = findExecSlotLocked(g_marlin.activeExecId);
                     if (slot != nullptr && slot->state == BridgeExecState::RUNNING) {
                         slot->state = BridgeExecState::TIMEOUT;
-                        slot->finishedMs = now;
+                        slot->finishedMs = checkNow;
                         strncpy(slot->error, "Timeout oczekiwania na odpowiedz z Marlina", sizeof(slot->error) - 1);
                         slot->error[sizeof(slot->error) - 1] = '\0';
                     }
@@ -1274,6 +1285,10 @@ BridgeTelemetry MarlinBridge::getTelemetry() const {
     if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
         copy = g_marlin.telemetry;
         xSemaphoreGive(g_marlin.mutex);
+    }
+    if (g_marlin.usb != nullptr) {
+        copy.usbRxDropped = g_marlin.usb->rxDroppedBytes();
+        copy.usbRxErrors = g_marlin.usb->rxTransferErrors();
     }
     return copy;
 }

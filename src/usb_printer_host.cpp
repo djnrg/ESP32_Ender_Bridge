@@ -15,6 +15,9 @@ namespace {
 
 constexpr uint16_t VID_CH340  = 0x1A86;
 constexpr uint16_t VID_CP210X = 0x10C4;
+constexpr size_t USB_IN_TRANSFERS = 16;
+constexpr size_t USB_RX_RING_SIZE = 16384;
+constexpr size_t USB_RX_RING_MASK = USB_RX_RING_SIZE - 1;
 
 enum class ChipType {
     UNKNOWN,
@@ -26,7 +29,7 @@ enum class ChipType {
 struct UsbHostState {
     usb_host_client_handle_t clientHandle = nullptr;
     usb_device_handle_t devHandle = nullptr;
-    bool connected = false;
+    std::atomic<bool> connected{false};
     bool interfaceClaimed = false;
     uint8_t interfaceNumber = 0;
     uint8_t alternateSetting = 0;
@@ -36,12 +39,19 @@ struct UsbHostState {
     uint16_t epOutMaxPacket = 64;
     ChipType chipType = ChipType::UNKNOWN;
 
-    usb_transfer_t* inTransfer = nullptr;
+    usb_transfer_t* inTransfers[USB_IN_TRANSFERS] = {nullptr};
     usb_transfer_t* outTransfer = nullptr;
     SemaphoreHandle_t outMutex = nullptr;
     SemaphoreHandle_t outDoneSem = nullptr;
-    QueueHandle_t rxLineQueue = nullptr;
-    String rxAccum;
+
+    // Bezzamkowy bufor kolowy SPSC (Core 0 zapisuje bajty, Core 1 sklada linie)
+    uint8_t rxRing[USB_RX_RING_SIZE] = {0};
+    std::atomic<size_t> rxHead{0};
+    std::atomic<size_t> rxTail{0};
+    std::atomic<uint32_t> rxDroppedBytes{0};
+    std::atomic<uint32_t> rxTransferErrors{0};
+    char rxLineBuf[513] = {0};
+    size_t rxLineLen = 0;
 
     std::atomic<uint32_t> daemonLoops{0};
     std::atomic<uint32_t> clientLoops{0};
@@ -61,29 +71,18 @@ const char* chipTypeName(ChipType t) {
 }
 
 void pushRxBytes(const uint8_t* data, size_t len) {
+    size_t head = g_usb.rxHead.load(std::memory_order_relaxed);
+    size_t tail = g_usb.rxTail.load(std::memory_order_acquire);
     for (size_t i = 0; i < len; ++i) {
-        char c = static_cast<char>(data[i]);
-        if (c == '\r') {
-            continue;
+        size_t nextHead = (head + 1) & USB_RX_RING_MASK;
+        if (nextHead == tail) {
+            g_usb.rxDroppedBytes.fetch_add(1, std::memory_order_relaxed);
+            break;
         }
-        if (c == '\n') {
-            if (g_usb.rxAccum.length() > 0 && g_usb.rxLineQueue != nullptr) {
-                // Kopiujemy na stertę wskaźnik c-stringa albo stały bufor; dla prostoty i bezpieczeństwa stały struct
-                char* copy = static_cast<char*>(malloc(g_usb.rxAccum.length() + 1));
-                if (copy != nullptr) {
-                    memcpy(copy, g_usb.rxAccum.c_str(), g_usb.rxAccum.length() + 1);
-                    if (xQueueSend(g_usb.rxLineQueue, &copy, 0) != pdTRUE) {
-                        free(copy);
-                    }
-                }
-            }
-            g_usb.rxAccum = "";
-        } else {
-            if (g_usb.rxAccum.length() < 512) {
-                g_usb.rxAccum += c;
-            }
-        }
+        g_usb.rxRing[head] = data[i];
+        head = nextHead;
     }
+    g_usb.rxHead.store(head, std::memory_order_release);
 }
 
 void controlTransferCallback(usb_transfer_t* transfer) {
@@ -266,15 +265,20 @@ bool configureSerialChip() {
 }
 
 void inTransferCallback(usb_transfer_t* transfer) {
-    if (!g_usb.connected) {
+    if (!g_usb.connected.load(std::memory_order_acquire)) {
         return;
     }
 
-    if (transfer->status == USB_TRANSFER_STATUS_COMPLETED && transfer->actual_num_bytes > 0) {
-        pushRxBytes(transfer->data_buffer, transfer->actual_num_bytes);
+    if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
+        if (transfer->actual_num_bytes > 0) {
+            pushRxBytes(transfer->data_buffer, transfer->actual_num_bytes);
+        }
+    } else if (transfer->status != USB_TRANSFER_STATUS_CANCELED &&
+               transfer->status != USB_TRANSFER_STATUS_NO_DEVICE) {
+        g_usb.rxTransferErrors.fetch_add(1, std::memory_order_relaxed);
     }
 
-    if (g_usb.connected && g_usb.devHandle != nullptr &&
+    if (g_usb.connected.load(std::memory_order_acquire) && g_usb.devHandle != nullptr &&
         transfer->status != USB_TRANSFER_STATUS_CANCELED &&
         transfer->status != USB_TRANSFER_STATUS_NO_DEVICE) {
         usb_host_transfer_submit(transfer);
@@ -352,11 +356,13 @@ bool findBulkEndpoints(const usb_config_desc_t* configDesc) {
 }
 
 void cleanupDevice() {
-    g_usb.connected = false;
+    g_usb.connected.store(false, std::memory_order_release);
 
-    if (g_usb.inTransfer != nullptr) {
-        usb_host_transfer_free(g_usb.inTransfer);
-        g_usb.inTransfer = nullptr;
+    for (size_t i = 0; i < USB_IN_TRANSFERS; ++i) {
+        if (g_usb.inTransfers[i] != nullptr) {
+            usb_host_transfer_free(g_usb.inTransfers[i]);
+            g_usb.inTransfers[i] = nullptr;
+        }
     }
     if (g_usb.outTransfer != nullptr) {
         usb_host_transfer_free(g_usb.outTransfer);
@@ -374,11 +380,13 @@ void cleanupDevice() {
     g_usb.epInAddr = 0;
     g_usb.epOutAddr = 0;
     g_usb.chipType = ChipType::UNKNOWN;
-    g_usb.rxAccum = "";
+    g_usb.rxHead.store(0, std::memory_order_relaxed);
+    g_usb.rxTail.store(0, std::memory_order_relaxed);
+    g_usb.rxLineLen = 0;
 }
 
 void openAndConfigureDevice(uint8_t devAddr) {
-    if (g_usb.connected || g_usb.devHandle != nullptr) {
+    if (g_usb.connected.load(std::memory_order_acquire) || g_usb.devHandle != nullptr) {
         return;
     }
 
@@ -444,32 +452,50 @@ void openAndConfigureDevice(uint8_t devAddr) {
 
     configureSerialChip();
 
-    if (usb_host_transfer_alloc(g_usb.epInMaxPacket, 0, &g_usb.inTransfer) != ESP_OK ||
-        usb_host_transfer_alloc(256, 0, &g_usb.outTransfer) != ESP_OK) {
-        Serial.println("[USB] Blad alokacji buforow transferu");
+    for (size_t i = 0; i < USB_IN_TRANSFERS; ++i) {
+        if (usb_host_transfer_alloc(g_usb.epInMaxPacket, 0, &g_usb.inTransfers[i]) != ESP_OK) {
+            Serial.println("[USB] Blad alokacji buforow transferu IN");
+            cleanupDevice();
+            return;
+        }
+        g_usb.inTransfers[i]->device_handle = g_usb.devHandle;
+        g_usb.inTransfers[i]->bEndpointAddress = g_usb.epInAddr;
+        g_usb.inTransfers[i]->num_bytes = g_usb.epInMaxPacket;
+        g_usb.inTransfers[i]->callback = inTransferCallback;
+        g_usb.inTransfers[i]->context = nullptr;
+    }
+
+    if (usb_host_transfer_alloc(256, 0, &g_usb.outTransfer) != ESP_OK) {
+        Serial.println("[USB] Blad alokacji bufora transferu OUT");
         cleanupDevice();
         return;
     }
-
-    g_usb.inTransfer->device_handle = g_usb.devHandle;
-    g_usb.inTransfer->bEndpointAddress = g_usb.epInAddr;
-    g_usb.inTransfer->num_bytes = g_usb.epInMaxPacket;
-    g_usb.inTransfer->callback = inTransferCallback;
-    g_usb.inTransfer->context = nullptr;
 
     g_usb.outTransfer->device_handle = g_usb.devHandle;
     g_usb.outTransfer->bEndpointAddress = g_usb.epOutAddr;
     g_usb.outTransfer->callback = outTransferCallback;
     g_usb.outTransfer->context = nullptr;
 
-    g_usb.connected = true;
-    if (usb_host_transfer_submit(g_usb.inTransfer) != ESP_OK) {
+    g_usb.rxHead.store(0, std::memory_order_relaxed);
+    g_usb.rxTail.store(0, std::memory_order_relaxed);
+    g_usb.rxDroppedBytes.store(0, std::memory_order_relaxed);
+    g_usb.rxTransferErrors.store(0, std::memory_order_relaxed);
+    g_usb.rxLineLen = 0;
+    g_usb.connected.store(true, std::memory_order_release);
+
+    size_t submitted = 0;
+    for (size_t i = 0; i < USB_IN_TRANSFERS; ++i) {
+        if (usb_host_transfer_submit(g_usb.inTransfers[i]) == ESP_OK) {
+            submitted++;
+        }
+    }
+    if (submitted == 0) {
         Serial.println("[USB] Blad uruchomienia nasluchu Bulk IN");
         cleanupDevice();
         return;
     }
 
-    Serial.println("[USB] Drukarka gotowa do komunikacji!");
+    Serial.printf("[USB] Drukarka gotowa do komunikacji! (IN URBs=%u)\n", static_cast<unsigned int>(submitted));
 }
 
 void clientEventCallback(const usb_host_client_event_msg_t* eventMsg, void* arg) {
@@ -503,9 +529,8 @@ void usbClientTask(void* arg) {
 bool UsbPrinterHost::begin() {
     g_usb.outMutex = xSemaphoreCreateMutex();
     g_usb.outDoneSem = xSemaphoreCreateBinary();
-    g_usb.rxLineQueue = xQueueCreate(64, sizeof(char*));
 
-    if (g_usb.outMutex == nullptr || g_usb.outDoneSem == nullptr || g_usb.rxLineQueue == nullptr) {
+    if (g_usb.outMutex == nullptr || g_usb.outDoneSem == nullptr) {
         Serial.println("[USB] Blad alokacji prymitywow FreeRTOS");
         return false;
     }
@@ -535,8 +560,8 @@ bool UsbPrinterHost::begin() {
         return false;
     }
 
-    xTaskCreatePinnedToCore(usbDaemonTask, "usb_daemon", 6144, nullptr, 5, nullptr, 0);
-    xTaskCreatePinnedToCore(usbClientTask, "usb_client", 6144, nullptr, 5, nullptr, 0);
+    xTaskCreatePinnedToCore(usbDaemonTask, "usb_daemon", 6144, nullptr, 20, nullptr, 0);
+    xTaskCreatePinnedToCore(usbClientTask, "usb_client", 6144, nullptr, 19, nullptr, 0);
 
     Serial.println("[USB] Stos USB Host uruchomiony (oczekiwanie na drukarke...)");
     return true;
@@ -556,11 +581,11 @@ void UsbPrinterHost::poll() {
 }
 
 bool UsbPrinterHost::isConnected() const {
-    return g_usb.connected;
+    return g_usb.connected.load(std::memory_order_acquire);
 }
 
 bool UsbPrinterHost::sendRaw(const char* data, size_t len) {
-    if (!g_usb.connected || g_usb.outTransfer == nullptr || g_usb.devHandle == nullptr) {
+    if (!g_usb.connected.load(std::memory_order_acquire) || g_usb.outTransfer == nullptr || g_usb.devHandle == nullptr) {
         return false;
     }
     if (data == nullptr || len == 0 || len > 250) {
@@ -589,7 +614,7 @@ bool UsbPrinterHost::sendRaw(const char* data, size_t len) {
 }
 
 bool UsbPrinterHost::sendLine(const String& line) {
-    if (!g_usb.connected || g_usb.outTransfer == nullptr || g_usb.devHandle == nullptr) {
+    if (!g_usb.connected.load(std::memory_order_acquire) || g_usb.outTransfer == nullptr || g_usb.devHandle == nullptr) {
         return false;
     }
 
@@ -601,16 +626,38 @@ bool UsbPrinterHost::sendLine(const String& line) {
 }
 
 bool UsbPrinterHost::readLine(String& outLine) {
-    if (g_usb.rxLineQueue == nullptr) {
-        return false;
+    size_t tail = g_usb.rxTail.load(std::memory_order_relaxed);
+    size_t head = g_usb.rxHead.load(std::memory_order_acquire);
+
+    while (tail != head) {
+        char c = static_cast<char>(g_usb.rxRing[tail]);
+        tail = (tail + 1) & USB_RX_RING_MASK;
+        if (c == '\r') {
+            continue;
+        }
+        if (c == '\n') {
+            g_usb.rxTail.store(tail, std::memory_order_release);
+            if (g_usb.rxLineLen > 0) {
+                g_usb.rxLineBuf[g_usb.rxLineLen] = '\0';
+                outLine = g_usb.rxLineBuf;
+                g_usb.rxLineLen = 0;
+                return true;
+            }
+        } else if (g_usb.rxLineLen < sizeof(g_usb.rxLineBuf) - 1) {
+            g_usb.rxLineBuf[g_usb.rxLineLen++] = c;
+        }
     }
-    char* linePtr = nullptr;
-    if (xQueueReceive(g_usb.rxLineQueue, &linePtr, 0) == pdTRUE && linePtr != nullptr) {
-        outLine = String(linePtr);
-        free(linePtr);
-        return true;
-    }
+
+    g_usb.rxTail.store(tail, std::memory_order_release);
     return false;
+}
+
+uint32_t UsbPrinterHost::rxDroppedBytes() const {
+    return g_usb.rxDroppedBytes.load(std::memory_order_relaxed);
+}
+
+uint32_t UsbPrinterHost::rxTransferErrors() const {
+    return g_usb.rxTransferErrors.load(std::memory_order_relaxed);
 }
 
 void UsbPrinterHost::printDiagnostics() const {
@@ -621,17 +668,18 @@ void UsbPrinterHost::printDiagnostics() const {
     int numAddrs = 0;
     esp_err_t listErr = usb_host_device_addr_list_fill(4, devAddrs, &numAddrs);
 
-    Serial.printf("[USB-DIAG] dev=%d clients=%d (err=%d) | addrs=%d (listErr=%d) | otg_conf=0x%08lX | dLoops=%lu cLoops=%lu\n",
+    Serial.printf("[USB-DIAG] dev=%d clients=%d (err=%d) | addrs=%d (listErr=%d) | otg_conf=0x%08lX | dLoops=%lu cLoops=%lu | rxDrop=%lu\n",
                   info.num_devices, info.num_clients, static_cast<int>(err),
                   numAddrs, static_cast<int>(listErr),
                   static_cast<unsigned long>(USB_WRAP.otg_conf.val),
                   static_cast<unsigned long>(g_usb.daemonLoops.load()),
-                  static_cast<unsigned long>(g_usb.clientLoops.load()));
+                  static_cast<unsigned long>(g_usb.clientLoops.load()),
+                  static_cast<unsigned long>(g_usb.rxDroppedBytes.load()));
 
-    if (listErr == ESP_OK && numAddrs > 0 && !g_usb.connected) {
+    if (listErr == ESP_OK && numAddrs > 0 && !g_usb.connected.load(std::memory_order_acquire)) {
         Serial.printf("[USB-DIAG] Znaleziono adres USB=%u bez eventu NEW_DEV -> otwieram...\n", devAddrs[0]);
         openAndConfigureDevice(devAddrs[0]);
-    } else if (info.num_devices > 0 && numAddrs == 0 && !g_usb.connected) {
+    } else if (info.num_devices > 0 && numAddrs == 0 && !g_usb.connected.load(std::memory_order_acquire)) {
         usb_device_handle_t testHdl = nullptr;
         esp_err_t openErr = usb_host_device_open(g_usb.clientHandle, 1, &testHdl);
         Serial.printf("[USB-DIAG] test open(addr=1) -> err=%d (%s)\n",
