@@ -21,6 +21,8 @@ bool g_uploadStartPrint = false;
 bool g_uploadOk = false;
 int g_uploadHttpStatus = 500;
 String g_uploadErrMsg;
+AsyncWebServerRequest* g_uploadOwner = nullptr;
+AsyncWebServerRequest* g_uploadCompletedReq = nullptr;
 
 portMUX_TYPE g_otaMux = portMUX_INITIALIZER_UNLOCKED;
 bool g_otaActive = false;
@@ -229,6 +231,150 @@ bool rejectIfBusyOrOffline(AsyncWebServerRequest* request) {
     return false;
 }
 
+const char* spoolSourceName(BridgeSpoolSource src) {
+    switch (src) {
+        case BridgeSpoolSource::PSRAM:    return "psram";
+        case BridgeSpoolSource::LITTLEFS: return "littlefs";
+        default:                          return "none";
+    }
+}
+
+void sendExecEnqueueError(AsyncWebServerRequest* request, ExecEnqueueStatus st) {
+    switch (st) {
+        case ExecEnqueueStatus::BUSY_SD_TRANSFER:
+            request->send(409, "application/json", "{\"error\":\"Trwa transfer na karte SD\"}");
+            break;
+        case ExecEnqueueStatus::PRINTER_OFFLINE:
+            request->send(409, "application/json", "{\"error\":\"Printer not connected\"}");
+            break;
+        case ExecEnqueueStatus::NOT_FOUND:
+            request->send(404, "application/json", "{\"error\":\"Nie znaleziono pliku na karcie SD\"}");
+            break;
+        case ExecEnqueueStatus::INVALID_COMMAND:
+            request->send(400, "application/json", "{\"error\":\"Nieprawidlowa lub zbyt dluga komenda/sciezka\"}");
+            break;
+        case ExecEnqueueStatus::QUEUE_FULL:
+        default:
+            request->send(503, "application/json", "{\"error\":\"Kolejka komend pelna\"}");
+            break;
+    }
+}
+
+void sendSdFilesJson(AsyncWebServerRequest* request) {
+    bool forceRefresh = request->hasParam("refresh") && request->getParam("refresh")->value() == "1";
+    SdFileListSnapshot meta;
+    g_bridge->copySdFiles(nullptr, 0, meta);
+
+    if (forceRefresh || (!meta.valid && !meta.refreshing &&
+                         g_bridge->isPrinterConnected() &&
+                         !g_bridge->isBusyWithSdTransfer() &&
+                         !checkOtaInProgress())) {
+        g_bridge->requestSdListRefresh();
+        g_bridge->copySdFiles(nullptr, 0, meta);
+    }
+
+    SdFileEntry* entries = nullptr;
+    size_t copied = 0;
+    if (meta.count > 0) {
+        size_t allocBytes = sizeof(SdFileEntry) * meta.count;
+        entries = static_cast<SdFileEntry*>(psramFound() ? ps_malloc(allocBytes) : malloc(allocBytes));
+        if (entries == nullptr) {
+            entries = static_cast<SdFileEntry*>(malloc(allocBytes));
+        }
+        if (entries == nullptr) {
+            request->send(500, "application/json", "{\"error\":\"Out of memory\"}");
+            return;
+        }
+        copied = g_bridge->copySdFiles(entries, meta.count, meta);
+    }
+
+    size_t estSize = copied * 220 + 512;
+    if (estSize < 1024) estSize = 1024;
+    AsyncResponseStream* resp = request->beginResponseStream("application/json", estSize);
+    if (resp == nullptr) {
+        free(entries);
+        request->send(500, "application/json", "{\"error\":\"Out of memory\"}");
+        return;
+    }
+
+    resp->printf("{\"connected\":%s,\"sdBusy\":%s,\"refreshing\":%s,\"valid\":%s,\"mediaPresent\":%s,"
+                 "\"truncated\":%s,\"seq\":%lu,\"updatedMs\":%lu,\"free\":0,\"total\":0,\"error\":",
+                 g_bridge->isPrinterConnected() ? "true" : "false",
+                 g_bridge->isBusyWithSdTransfer() ? "true" : "false",
+                 meta.refreshing ? "true" : "false",
+                 meta.valid ? "true" : "false",
+                 meta.mediaPresent ? "true" : "false",
+                 meta.truncated ? "true" : "false",
+                 static_cast<unsigned long>(meta.seq),
+                 static_cast<unsigned long>(meta.updatedMs));
+    writeJsonString(*resp, meta.error, strlen(meta.error));
+    resp->print(",\"files\":[");
+
+    for (size_t i = 0; i < copied; ++i) {
+        if (i > 0) {
+            resp->write(',');
+        }
+        const SdFileEntry& e = entries[i];
+        const char* lastSlash = strrchr(e.longPath, '/');
+        const char* baseName = (lastSlash != nullptr) ? (lastSlash + 1) : e.longPath;
+        size_t folderLen = (lastSlash != nullptr) ? static_cast<size_t>(lastSlash - e.longPath) : 0;
+
+        resp->print("{\"name\":");
+        writeJsonString(*resp, baseName, strlen(baseName));
+        resp->print(",\"display\":");
+        writeJsonString(*resp, e.longPath, strlen(e.longPath));
+        resp->print(",\"path\":");
+        writeJsonString(*resp, e.longPath, strlen(e.longPath));
+        resp->print(",\"shortPath\":");
+        writeJsonString(*resp, e.shortPath, strlen(e.shortPath));
+        resp->print(",\"folder\":");
+        writeJsonString(*resp, e.longPath, folderLen);
+        resp->printf(",\"origin\":\"local\",\"type\":\"machinecode\",\"typePath\":[\"machinecode\",\"gcode\"],"
+                     "\"size\":%llu,\"refs\":{\"resource\":",
+                     static_cast<unsigned long long>(e.sizeBytes));
+        String resPath = String("/api/files/local/") + e.shortPath;
+        writeJsonString(*resp, resPath.c_str(), resPath.length());
+        resp->print("}}");
+    }
+
+    resp->print("]}");
+    free(entries);
+    request->send(resp);
+}
+
+void handleSdDeleteRequest(AsyncWebServerRequest* request, const char* prefix) {
+    if (rejectIfBusyOrOffline(request)) {
+        return;
+    }
+    const String& url = request->url();
+    size_t prefixLen = strlen(prefix);
+    if (url.length() <= prefixLen) {
+        request->send(400, "application/json", "{\"error\":\"Brak nazwy pliku\"}");
+        return;
+    }
+    String relPath = url.substring(prefixLen);
+    uint32_t execId = 0;
+    char shortBuf[128] = {0};
+    char longBuf[256] = {0};
+    ExecEnqueueStatus st = g_bridge->enqueueSdDelete(
+        relPath, execId, shortBuf, sizeof(shortBuf), longBuf, sizeof(longBuf));
+    if (st != ExecEnqueueStatus::OK) {
+        sendExecEnqueueError(request, st);
+        return;
+    }
+
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["id"] = execId;
+    doc["state"] = "queued";
+    doc["command"] = String("M30 ") + shortBuf;
+    doc["shortPath"] = shortBuf;
+    doc["longPath"] = longBuf;
+    String out;
+    serializeJson(doc, out);
+    request->send(202, "application/json", out);
+}
+
 const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
 <html lang="pl">
@@ -287,6 +433,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
       <button class="sec" onclick="sendCmd('M84')">Wylacz silniki (M84)</button>
       <button class="sec" onclick="sendCmd(['G28','C35'])">Poziomuj rogi (C35)</button>
       <button class="sec" onclick="sendCmd('C108')">Potwierdz LCD (C108)</button>
+      <button class="danger" onclick="cancelSdPrint()">Anuluj druk (M524)</button>
     </div>
     <div class="row">
       <input id="gcodeIn" placeholder="Wpisz komende G-code (np. G1 Z10 F600)" onkeydown="if(event.key==='Enter')sendCustom()">
@@ -303,6 +450,8 @@ const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
   </div>
 </div>
 <script>
+let cmdMsg='';
+let cmdMsgUntil=0;
 async function refresh(){
   try{
     const r=await fetch('/api/bridge/status');
@@ -316,16 +465,23 @@ async function refresh(){
     document.getElementById('bedTgt').innerHTML='Cel: '+d.bedTarget.toFixed(0)+' &deg;C';
     const fsMb=(d.fsFree/1048576).toFixed(2)+'/'+(d.fsTotal/1048576).toFixed(2)+' MB';
     const rssi=(d.wifiRssi!==undefined && d.wifiRssi!==0)?(d.wifiRssi+' dBm'):'--';
-    const xfer=(d.lastTransferBytes>0)?(' | SD: '+(d.lastTransferKbps||0).toFixed(1)+' KB/s'):'';
+    const srcTag=(d.lastSpoolSource&&d.lastSpoolSource!=='none')?(' ['+d.lastSpoolSource+']'):'';
+    const xfer=(d.lastTransferBytes>0)?(' | SD: '+(d.lastTransferKbps||0).toFixed(1)+' KB/s'+srcTag):'';
     document.getElementById('sysInfo').textContent='FW: '+(d.fwVersion||'-')+' | Wi-Fi: '+rssi+' | Resend: '+(d.resendTotal||0)+xfer+' | LittleFS: '+fsMb;
     const p=document.getElementById('sdProg');
     const st=document.getElementById('sdText');
     if(d.sdTotal>0 && d.sdBusy){
       p.style.display='block'; p.max=d.sdTotal; p.value=d.sdProgress;
-      st.textContent='Zapis SD: '+Math.round(100*d.sdProgress/d.sdTotal)+'%';
+      const src=(d.spoolSource&&d.spoolSource!=='none')?(' ['+d.spoolSource+']'):'';
+      st.textContent='Zapis SD'+src+': '+Math.round(100*d.sdProgress/d.sdTotal)+'%';
     }else{
       p.style.display='none';
-      st.textContent=d.lastError?('Blad: '+d.lastError):'Gotowy';
+      if(cmdMsg && Date.now()<cmdMsgUntil){
+        st.textContent=cmdMsg;
+      }else{
+        cmdMsg='';
+        st.textContent=d.lastError?('Blad: '+d.lastError):'Gotowy';
+      }
     }
   }catch(e){}
 }
@@ -336,6 +492,21 @@ async function sendCmd(cmd){
 function sendCustom(){
   const el=document.getElementById('gcodeIn');
   if(el.value.trim()){sendCmd(el.value.trim());el.value='';}
+}
+async function cancelSdPrint(){
+  if(!confirm('Anulowac aktywny wydruk z karty SD komenda M524?'))return;
+  const st=document.getElementById('sdText');
+  try{
+    const r=await fetch('/api/bridge/sd/cancel',{method:'POST'});
+    const j=await r.json().catch(()=>({}));
+    cmdMsg=r.ok?'Wyslano anulowanie druku (M524)':('Blad M524: '+(j.error||r.status));
+    cmdMsgUntil=Date.now()+6000;
+    st.textContent=cmdMsg;
+  }catch(e){
+    cmdMsg='Blad polaczenia przy M524';
+    cmdMsgUntil=Date.now()+6000;
+    st.textContent=cmdMsg;
+  }
 }
 async function uploadOta(){
   const fi=document.getElementById('otaFile');
@@ -377,6 +548,8 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
     g_server->on("/api/bridge/status", HTTP_GET, [](AsyncWebServerRequest* request) {
         PrinterTemperatures t = g_bridge->getTemperatures();
         BridgeTelemetry tel = g_bridge->getTelemetry();
+        SdFileListSnapshot sdMeta;
+        g_bridge->copySdFiles(nullptr, 0, sdMeta);
         size_t fsTotal = g_littleFsReady ? LittleFS.totalBytes() : 0;
         size_t fsUsed = g_littleFsReady ? LittleFS.usedBytes() : 0;
         size_t fsFree = (fsTotal >= fsUsed) ? (fsTotal - fsUsed) : 0;
@@ -386,6 +559,9 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         doc["sdBusy"] = g_bridge->isBusyWithSdTransfer();
         doc["sdProgress"] = g_bridge->getUploadProgressBytes();
         doc["sdTotal"] = g_bridge->getUploadTotalBytes();
+        doc["spoolSource"] = spoolSourceName(g_bridge->getActiveSpoolSource());
+        doc["lastSpoolSource"] = spoolSourceName(tel.lastSpoolSource);
+        doc["sdFilesCount"] = sdMeta.count;
         doc["lastError"] = g_bridge->getLastError();
         doc["hotendActual"] = t.hotendActual;
         doc["hotendTarget"] = t.hotendTarget;
@@ -579,27 +755,13 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
 
             uint32_t execId = 0;
             ExecEnqueueStatus st = g_bridge->enqueueExec(doc["command"].as<const char*>(), execId, customTimeoutMs);
-            switch (st) {
-                case ExecEnqueueStatus::OK: {
-                    char respBuf[64];
-                    snprintf(respBuf, sizeof(respBuf), "{\"id\":%lu,\"state\":\"queued\"}",
-                             static_cast<unsigned long>(execId));
-                    request->send(202, "application/json", respBuf);
-                    break;
-                }
-                case ExecEnqueueStatus::BUSY_SD_TRANSFER:
-                    request->send(409, "application/json", "{\"error\":\"Trwa transfer na karte SD\"}");
-                    break;
-                case ExecEnqueueStatus::PRINTER_OFFLINE:
-                    request->send(409, "application/json", "{\"error\":\"Printer not connected\"}");
-                    break;
-                case ExecEnqueueStatus::INVALID_COMMAND:
-                    request->send(400, "application/json", "{\"error\":\"Nieprawidlowa lub zbyt dluga komenda\"}");
-                    break;
-                case ExecEnqueueStatus::QUEUE_FULL:
-                default:
-                    request->send(503, "application/json", "{\"error\":\"Kolejka komend pelna\"}");
-                    break;
+            if (st == ExecEnqueueStatus::OK) {
+                char respBuf[64];
+                snprintf(respBuf, sizeof(respBuf), "{\"id\":%lu,\"state\":\"queued\"}",
+                         static_cast<unsigned long>(execId));
+                request->send(202, "application/json", respBuf);
+            } else {
+                sendExecEnqueueError(request, st);
             }
         },
         nullptr,
@@ -747,11 +909,108 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         nullptr,
         accumulateJsonBody);
 
-    // 5. POST /api/files/local - upload pliku G-code (multipart/form-data)
+    // 5. GET /api/files oraz GET /api/bridge/sd/files - lista plikow karty SD (.gcode/.gco)
+    g_server->on("/api/files", HTTP_GET, [](AsyncWebServerRequest* request) {
+        sendSdFilesJson(request);
+    });
+    g_server->on("/api/bridge/sd/files", HTTP_GET, [](AsyncWebServerRequest* request) {
+        sendSdFilesJson(request);
+    });
+
+    // 5b. POST /api/bridge/sd/refresh - jawne wymuszenie odswiezenia listy M20 L
+    g_server->on("/api/bridge/sd/refresh", HTTP_POST, [](AsyncWebServerRequest* request) {
+        if (rejectIfBusyOrOffline(request)) {
+            return;
+        }
+        if (!g_bridge->requestSdListRefresh()) {
+            request->send(503, "application/json", "{\"error\":\"Kolejka komend pelna\"}");
+            return;
+        }
+        request->send(202, "application/json", "{\"ok\":true,\"refreshing\":true}");
+    });
+
+    // 5c. POST /api/bridge/sd/print - uruchomienie wydruku z karty SD (M23 + M24)
+    g_server->on(
+        "/api/bridge/sd/print",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            if (rejectIfBusyOrOffline(request)) {
+                return;
+            }
+            JsonDocument doc;
+            if (!parseAccumulatedJsonBody(request, doc)) {
+                return;
+            }
+            const char* reqPath = nullptr;
+            if (doc["path"].is<const char*>()) reqPath = doc["path"].as<const char*>();
+            else if (doc["file"].is<const char*>()) reqPath = doc["file"].as<const char*>();
+            else if (doc["name"].is<const char*>()) reqPath = doc["name"].as<const char*>();
+
+            if (reqPath == nullptr || reqPath[0] == '\0') {
+                request->send(400, "application/json", "{\"error\":\"Brak pola path/file\"}");
+                return;
+            }
+
+            uint32_t execId = 0;
+            char shortBuf[128] = {0};
+            char longBuf[256] = {0};
+            ExecEnqueueStatus st = g_bridge->enqueueSdPrint(
+                reqPath, execId, shortBuf, sizeof(shortBuf), longBuf, sizeof(longBuf));
+            if (st != ExecEnqueueStatus::OK) {
+                sendExecEnqueueError(request, st);
+                return;
+            }
+
+            JsonDocument respDoc;
+            respDoc["ok"] = true;
+            respDoc["id"] = execId;
+            respDoc["state"] = "queued";
+            respDoc["shortPath"] = shortBuf;
+            respDoc["longPath"] = longBuf;
+            String out;
+            serializeJson(respDoc, out);
+            request->send(202, "application/json", out);
+        },
+        nullptr,
+        accumulateJsonBody);
+
+    // 5d. POST /api/bridge/sd/cancel - bezpieczne anulowanie druku z karty SD (M524)
+    g_server->on("/api/bridge/sd/cancel", HTTP_POST, [](AsyncWebServerRequest* request) {
+        if (rejectIfBusyOrOffline(request)) {
+            return;
+        }
+        uint32_t execId = 0;
+        ExecEnqueueStatus st = g_bridge->enqueueSdCancel(execId);
+        if (st != ExecEnqueueStatus::OK) {
+            sendExecEnqueueError(request, st);
+            return;
+        }
+        char respBuf[96];
+        snprintf(respBuf, sizeof(respBuf),
+                 "{\"ok\":true,\"id\":%lu,\"state\":\"queued\",\"command\":\"M524\"}",
+                 static_cast<unsigned long>(execId));
+        request->send(202, "application/json", respBuf);
+    });
+
+    // 5e. DELETE /api/files/local/<nazwa> (oraz /api/files/sdcard/<nazwa>) - usuwanie pliku M30
+    g_server->on(AsyncURIMatcher::dir("/api/files/local"), HTTP_DELETE, [](AsyncWebServerRequest* request) {
+        handleSdDeleteRequest(request, "/api/files/local/");
+    });
+    g_server->on(AsyncURIMatcher::dir("/api/files/sdcard"), HTTP_DELETE, [](AsyncWebServerRequest* request) {
+        handleSdDeleteRequest(request, "/api/files/sdcard/");
+    });
+
+    // 6. POST /api/files/local - upload pliku G-code (PSRAM <= 6 MB, LittleFS > 6 MB)
     g_server->on(
         "/api/files/local",
         HTTP_POST,
         [](AsyncWebServerRequest* request) {
+            if (g_uploadCompletedReq != request) {
+                request->send(409, "application/json", "{\"error\":\"Trwa aktualizacja OTA lub inny transfer SD\"}");
+                return;
+            }
+            g_uploadCompletedReq = nullptr;
+
             if (!g_uploadOk) {
                 JsonDocument doc;
                 doc["error"] = g_uploadErrMsg.length() > 0 ? g_uploadErrMsg : "Upload failed";
@@ -763,6 +1022,7 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
 
             JsonDocument doc;
             doc["done"] = true;
+            doc["spool"] = spoolSourceName(g_bridge->getActiveSpoolSource());
             JsonObject localFile = doc["files"]["local"].to<JsonObject>();
             localFile["name"] = g_uploadFilename;
             localFile["origin"] = "local";
@@ -772,30 +1032,52 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         },
         [](AsyncWebServerRequest* request, String filename, size_t index, uint8_t* data, size_t len, bool final) {
             if (index == 0) {
-                g_uploadFilename = filename;
-                g_uploadStartPrint = false;
-                g_uploadHttpStatus = 500;
-                g_uploadErrMsg = "";
-                if (checkOtaInProgress() || g_bridge->isBusyWithSdTransfer()) {
-                    g_uploadOk = false;
-                    g_uploadHttpStatus = 409;
-                    g_uploadErrMsg = "Trwa aktualizacja OTA lub inny transfer SD";
+                if (checkOtaInProgress() || g_bridge->isBusyWithSdTransfer() || g_uploadOwner != nullptr) {
                     return;
                 }
+                bool startPrint = false;
                 if (request->hasParam("print", true)) {
                     String p = request->getParam("print", true)->value();
-                    g_uploadStartPrint = (p == "true" || p == "1");
+                    startPrint = (p == "true" || p == "1");
                 }
-                g_uploadOk = g_bridge->beginHttpUpload(filename, request->contentLength(), g_uploadStartPrint);
+
+                g_uploadOwner = request;
+                g_uploadCompletedReq = nullptr;
+                g_uploadFilename = filename;
+                g_uploadStartPrint = startPrint;
+                g_uploadHttpStatus = 500;
+                g_uploadErrMsg = "";
+
+                request->onDisconnect([request]() {
+                    if (g_uploadOwner == request) {
+                        g_uploadOwner = nullptr;
+                        g_bridge->abortHttpUpload();
+                        Serial.println("[SD] Przerwano upload HTTP po rozlaczeniu klienta");
+                    }
+                    if (g_uploadCompletedReq == request) {
+                        g_uploadCompletedReq = nullptr;
+                    }
+                });
+
+                UploadInitStatus initSt = g_bridge->beginHttpUpload(filename, request->contentLength(), startPrint);
+                g_uploadOk = (initSt == UploadInitStatus::OK);
                 if (!g_uploadOk) {
                     g_uploadErrMsg = g_bridge->getLastError();
+                    if (initSt == UploadInitStatus::BUSY) g_uploadHttpStatus = 409;
+                    else if (initSt == UploadInitStatus::TOO_LARGE) g_uploadHttpStatus = 413;
+                    else g_uploadHttpStatus = 500;
                 }
+            }
+
+            if (g_uploadOwner != request) {
+                return;
             }
 
             if (g_uploadOk && len > 0) {
                 if (!g_bridge->writeHttpUploadChunk(data, len)) {
                     g_uploadOk = false;
                     g_uploadErrMsg = g_bridge->getLastError();
+                    g_uploadHttpStatus = (g_uploadErrMsg.indexOf("przekracza") >= 0) ? 413 : 500;
                 }
             }
 
@@ -808,6 +1090,8 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
                 } else if (g_uploadHttpStatus != 409) {
                     g_bridge->abortHttpUpload();
                 }
+                g_uploadCompletedReq = request;
+                g_uploadOwner = nullptr;
             }
         });
 

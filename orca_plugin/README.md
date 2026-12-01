@@ -1,9 +1,9 @@
 # MRiscoC Ender 3 V2 Bridge — Plugin dla OrcaSlicer 2.5.2
 
-Wersjonowany plugin Pythona (`v1.2.2`, wyłącznie biblioteka standardowa Pythona) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.2.2-etap3`) przez asynchroniczne HTTP REST API na porcie `80`.
+Wersjonowany plugin Pythona (`v1.3.0`, wyłącznie biblioteka standardowa Pythona) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.3.0-etap5`) przez asynchroniczne HTTP REST API na porcie `80`.
 
-## Funkcje (`v1.2.2`)
-- Zakładka **MRiscoC Panel** (`PagesPluginCapabilityBase`, 6 zakładek):
+## Funkcje (`v1.3.0`)
+- Zakładka **MRiscoC Panel** (`PagesPluginCapabilityBase`, 7 zakładek):
   - **Sterowanie i Wykres:**
     - Pasek połączenia z hostem (`http://ender3v2.local` z szybkim rozwiązywaniem IPv4, rozwijanymi opcjami `Fallback HTTP` i interwału odświeżania `1..10 s`, odpornością na chwilowe przerwy Wi-Fi w `exec_command` oraz samoznikającym/zamykalnym banerem statusu; zapis konfiguracji przez `get_config()` / `save_config()`).
     - Telemetria na żywo co 2 s: status USB drukarki, temperatury dyszy i stołu, postęp zapisu SD, wersja FW, RSSI Wi-Fi, wolny PSRAM/LittleFS, licznik `Resend`, liczniki USB `Drop/Err`.
@@ -23,6 +23,9 @@ Wersjonowany plugin Pythona (`v1.2.2`, wyłącznie biblioteka standardowa Python
     - Przycisk **Testuj Parkowanie (`G27 P2`)** pilnujący wcześniejszego `G28` (ochrona przed błędem `Head cannot be parked`), z osobnym wyborem RAM vs `M500` i skrótem do kopii `C10`.
   - **Motywy LCD (`C11`):**
     - 6 gotowych palet kolorów (`MRiscoC Default`, `Dark Cyan`, `Deep Black & Blue`, `Amber / Orange Dark`, `Emerald Matrix`, `Crimson Graphite`), interaktywny podgląd ekranu LCD ProUI na `<canvas>`, edytor wszystkich 18 elementów (`E2..E19`) w zakresie DWIN (`R: 0..31`, `G: 0..63`, `B: 0..31`), wysyłka na żywo po USB (`C11 E2..E19` + `C11 E0`), opcjonalny zapis w EEPROM (`M500`) oraz eksport skryptu `C10/C11` `.gco`.
+  - **Karta SD (`M20 L` / `M23+M24` / `M30` / `M524`):**
+    - Tabela plików `.gcode` i `.gco` na karcie SD drukarki (obsługa podkatalogów projektów, mapowanie długich nazw na ścieżki 8.3 Marlina, automatyczne odfiltrowywanie ukrytych plików systemowych macOS jak `.Spotlight-V100` i `._*`).
+    - Wyszukiwanie, filtrowanie po folderach, uruchamianie wydruku z potwierdzeniem (`M23` + `M24`), bezpieczne anulowanie wydruku (`M524`), usuwanie plików (`M30`) oraz wskaźnik aktywnego trybu buforowania (`PSRAM ≤ 6 MB` / `LittleFS > 6 MB`).
   - **Konsola i Backup C10:**
     - Konsola szeregowa (`/api/bridge/console` + `/api/bridge/exec`) z obsługą prefiksów `G`, `M`, `T` i `C`, historią komend, filtrem cyklicznych `M105`, generatorem backupu `C10 .gco` z `M503` i ręcznym zapisem `M500` z potwierdzeniem.
 - Szybka akcja w menu **Plugins** (`ScriptPluginCapabilityBase`):

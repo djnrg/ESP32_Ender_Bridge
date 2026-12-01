@@ -14,6 +14,7 @@ public:
     bool sendLine(const String& line);
     bool sendRaw(const char* data, size_t len);
     bool readLine(String& outLine);
+    void discardPartialRxLine();
     uint32_t rxDroppedBytes() const;
     uint32_t rxTransferErrors() const;
     void printDiagnostics() const;

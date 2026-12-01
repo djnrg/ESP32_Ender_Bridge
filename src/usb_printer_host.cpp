@@ -652,6 +652,11 @@ bool UsbPrinterHost::readLine(String& outLine) {
     return false;
 }
 
+void UsbPrinterHost::discardPartialRxLine() {
+    g_usb.rxLineLen = 0;
+    g_usb.rxLineBuf[0] = '\0';
+}
+
 uint32_t UsbPrinterHost::rxDroppedBytes() const {
     return g_usb.rxDroppedBytes.load(std::memory_order_relaxed);
 }

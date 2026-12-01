@@ -1,6 +1,7 @@
 #include "marlin_bridge.h"
 #include "config.h"
 
+#include <LittleFS.h>
 #include <atomic>
 #include <cctype>
 #include <cstring>
@@ -9,33 +10,46 @@
 
 namespace {
 
-constexpr size_t MAX_PSRAM_GCODE_BYTES = 6 * 1024 * 1024; // 6 MB z 8 MB PSRAM
+constexpr size_t MAX_PSRAM_GCODE_BYTES = BridgeConfig::PSRAM_STREAM_BUFFER_BYTES; // 6 MB z 8 MB PSRAM
 constexpr size_t CMD_QUEUE_MAX = 32;
 constexpr size_t EXEC_SLOTS = 10;
 constexpr size_t EXEC_BUF_BYTES = 65536;        // 64 KB na odpowiedz transakcji (10 * 64 KB = 640 KB w PSRAM)
-constexpr uint8_t SD_MAX_IN_FLIGHT_LINES = 3;   // Maks. liczba linii w oknie
-constexpr uint16_t SD_MAX_IN_FLIGHT_BYTES = 56; // Bezpieczny limit nawet dla 64B/128B bufora RX Marlina podczas zapisu SD
-constexpr size_t SD_TX_BATCH_MAX = 240;         // Maks. rozmiar paczki USB sendRaw()
-constexpr size_t SD_HISTORY_SLOTS = 16;
+constexpr uint8_t SD_MAX_IN_FLIGHT_LINES = 4;   // Maks. liczba linii w oknie
+constexpr uint16_t SD_MAX_IN_FLIGHT_BYTES = 120; // Limit dla 3x G1 w oknie (test z SD_TX_BATCH_MAX = 64)
+constexpr size_t SD_TX_BATCH_MAX = 64;          // Max 64B na pojedynczy USB sendRaw() (ochrona FIFO CH340G)
+constexpr size_t SD_HISTORY_SLOTS = 32;
+constexpr uint32_t SD_LIST_TIMEOUT_MS = 30000;  // 30 s max na pelne M20 L z podkatalogami
 
 enum class ActiveCmdKind : uint8_t {
     NONE = 0,
     SYNC_RESET = 1,
     TEMP_POLL = 2,
     MANUAL_CMD = 3,
-    EXEC_CMD = 4
+    EXEC_CMD = 4,
+    SD_LIST = 5
+};
+
+enum class ExecPostAction : uint8_t {
+    NONE = 0,
+    SD_PRINT_M23_M24 = 1,
+    SD_PRINT_WAIT_M24 = 2,
+    SD_DELETE_M30 = 3,
+    SD_CANCEL_M524 = 4
 };
 
 struct QueuedCmd {
-    char text[128] = {0};
-    uint32_t execId = 0; // 0 = komenda bez transakcji (/api/printer/command)
+    char text[160] = {0};
+    uint32_t execId = 0; // 0 = komenda bez transakcji lub wew. komenda mostka
     uint32_t customTimeoutMs = 0;
+    bool isSdList = false;
+    ExecPostAction postAction = ExecPostAction::NONE;
+    char targetShortPath[128] = {0};
 };
 
 struct ExecSlot {
     uint32_t id = 0;
     BridgeExecState state = BridgeExecState::QUEUED;
-    char command[128] = {0};
+    char command[160] = {0};
     char error[128] = {0};
     uint32_t createdMs = 0;
     uint32_t startedMs = 0;
@@ -51,9 +65,128 @@ struct SentSdLine {
     uint8_t len = 0;
 };
 
+// Abstrakcja zrodla bajtow G-code (PSRAM <= 6 MB lub LittleFS > 6 MB ze statycznym buforem read-ahead 4 KB)
+class GcodeSource {
+public:
+    void setIoBuffer(uint8_t* buf, size_t capacity) {
+        ioBuf_ = buf;
+        ioBufCap_ = capacity;
+    }
+
+    bool openPsram(const uint8_t* data, size_t totalLen) {
+        close();
+        if (data == nullptr) {
+            return false;
+        }
+        mode_ = BridgeSpoolSource::PSRAM;
+        psramPtr_ = data;
+        totalLen_ = totalLen;
+        pos_ = 0;
+        return true;
+    }
+
+    bool openLittleFs(const char* path, size_t totalLen) {
+        close();
+        if (path == nullptr || ioBuf_ == nullptr || ioBufCap_ == 0) {
+            return false;
+        }
+        file_ = LittleFS.open(path, FILE_READ);
+        if (!file_) {
+            return false;
+        }
+        size_t actualSize = file_.size();
+        mode_ = BridgeSpoolSource::LITTLEFS;
+        totalLen_ = (totalLen > 0 && totalLen <= actualSize) ? totalLen : actualSize;
+        pos_ = 0;
+        winStart_ = 0;
+        winLen_ = 0;
+        return true;
+    }
+
+    void close() {
+        if (file_) {
+            file_.close();
+        }
+        mode_ = BridgeSpoolSource::NONE;
+        psramPtr_ = nullptr;
+        totalLen_ = 0;
+        pos_ = 0;
+        winStart_ = 0;
+        winLen_ = 0;
+    }
+
+    BridgeSpoolSource mode() const { return mode_; }
+    size_t position() const { return pos_; }
+    size_t totalSize() const { return totalLen_; }
+
+    bool seek(size_t newPos) {
+        if (newPos > totalLen_) {
+            return false;
+        }
+        pos_ = newPos;
+        return true;
+    }
+
+    bool readByte(uint8_t& outByte) {
+        if (pos_ >= totalLen_) {
+            return false;
+        }
+        if (mode_ == BridgeSpoolSource::PSRAM) {
+            outByte = psramPtr_[pos_++];
+            return true;
+        }
+        if (mode_ == BridgeSpoolSource::LITTLEFS) {
+            if (pos_ < winStart_ || pos_ >= (winStart_ + winLen_)) {
+                if (!refillWindow(pos_)) {
+                    return false;
+                }
+            }
+            outByte = ioBuf_[pos_ - winStart_];
+            pos_++;
+            return true;
+        }
+        return false;
+    }
+
+private:
+    bool refillWindow(size_t targetPos) {
+        if (!file_ || ioBuf_ == nullptr || ioBufCap_ == 0 || targetPos >= totalLen_) {
+            return false;
+        }
+        size_t alignedStart = targetPos & ~(ioBufCap_ - 1);
+        if (!file_.seek(alignedStart, SeekSet)) {
+            return false;
+        }
+        size_t toRead = ioBufCap_;
+        if (alignedStart + toRead > totalLen_) {
+            toRead = totalLen_ - alignedStart;
+        }
+        size_t n = file_.read(ioBuf_, toRead);
+        if (n == 0) {
+            winStart_ = 0;
+            winLen_ = 0;
+            return false;
+        }
+        winStart_ = alignedStart;
+        winLen_ = n;
+        return (targetPos >= winStart_ && targetPos < (winStart_ + winLen_));
+    }
+
+    BridgeSpoolSource mode_ = BridgeSpoolSource::NONE;
+    const uint8_t* psramPtr_ = nullptr;
+    File file_;
+    uint8_t* ioBuf_ = nullptr;
+    size_t ioBufCap_ = 0;
+    size_t totalLen_ = 0;
+    size_t pos_ = 0;
+    size_t winStart_ = 0;
+    size_t winLen_ = 0;
+};
+
 struct MarlinState {
     UsbPrinterHost* usb = nullptr;
     SemaphoreHandle_t mutex = nullptr;
+    bool littleFsReady = false;
 
     PrinterTemperatures temps;
     uint32_t lastTempPollMs = 0;
@@ -69,6 +202,14 @@ struct MarlinState {
     ActiveCmdKind activeCmdKind = ActiveCmdKind::NONE;
     bool activeCmdIsLong = false;
     uint32_t activeExecId = 0;
+    ExecPostAction activeExecPostAction = ExecPostAction::NONE;
+    char activeExecTargetShort[128] = {0};
+    bool activeCancelSawAction = false;
+    bool activeCancelSawCount = false;
+    uint32_t activeCancelActionMs = 0;
+    uint32_t activeCancelCountMs = 0;
+    std::atomic<bool> sdCancelPreemptTemp{false};
+    std::atomic<bool> usbCmdInFlight{false};
     uint32_t cmdSentMs = 0;
     uint32_t cmdLastActivityMs = 0;
     uint32_t activeCmdInactivityMs = BridgeConfig::MARLIN_OK_TIMEOUT_MS;
@@ -86,14 +227,46 @@ struct MarlinState {
     uint8_t* execPoolMem = nullptr;
     uint32_t nextExecId = 1;
 
-    // Bufor PSRAM dla odbieranego G-code
+    // Zarzadzanie lista plikow karty SD drukarki (M20 L) w PSRAM
+    SdFileEntry* sdFiles = nullptr;
+    size_t sdFilesCount = 0;
+    bool sdListValid = false;
+    bool sdListRefreshing = false;
+    bool sdListQueued = false;
+    bool sdMediaPresent = true;
+    bool sdListTruncated = false;
+    uint32_t sdListSeq = 0;
+    uint32_t sdListUpdatedMs = 0;
+    char sdListError[128] = {0};
+
+    // Bufor roboczy dla aktywnego parsowania M20 L (tylko Core 1)
+    SdFileEntry* sdStagingFiles = nullptr;
+    size_t sdStagingCount = 0;
+    bool sdStagingInList = false;
+    bool sdStagingSawBegin = false;
+    bool sdStagingSawEnd = false;
+    bool sdStagingNoMedia = false;
+    bool sdStagingTruncated = false;
+
+    // Hybrydowy bufor G-code: PSRAM (<= 6 MB) lub LittleFS (/spool.gcode, > 6 MB)
     uint8_t* psramBuf = nullptr;
     size_t psramCapacity = 0;
+    uint8_t fileIoBuf[BridgeConfig::GCODE_READAHEAD_BYTES] = {0};
+    File spoolWriteFile;
+    size_t writeStageLen = 0;
+    size_t littleFsMaxAllowed = 0;
+    bool littleFsDeferredOpen = false;
+    size_t littleFsPrebufLen = 0;
+    uint32_t littleFsUploadStartMs = 0;
+    BridgeSpoolSource activeSpoolSource = BridgeSpoolSource::NONE;
+    GcodeSource gcodeSource;
+
     size_t uploadLen = 0;
-    size_t streamOffset = 0;
+    std::atomic<size_t> streamProgressBytes{0};
     String targetFilename;
     bool startPrintAfter = false;
     std::atomic<BridgeUploadState> uploadState{BridgeUploadState::IDLE};
+    UploadInitStatus lastUploadStatus = UploadInitStatus::OK;
 
     // Stan pipeliningu SD (zero alokacji String na linii)
     uint8_t sdInFlight = 0;
@@ -103,6 +276,7 @@ struct MarlinState {
     uint32_t sdLineNumber = 0;
     bool sdOpenedFile = false;
     uint8_t sdResendCount = 0;
+    uint8_t sdStallProbeCount = 0;
     SentSdLine sdHistory[SD_HISTORY_SLOTS];
     uint32_t sdReplayFromLine = 0; // != 0 oznacza koniecznosc doslania z historii po Resend
     uint32_t sdResendWaitUntilMs = 0; // Chwila na oproznienie bufora RX Marlina po Resend
@@ -264,6 +438,7 @@ void appendExecLineLocked(ExecSlot& slot, const char* line) {
 
 void startWaitingCmd(ActiveCmdKind kind, bool isLong, uint32_t customTimeoutMs, uint32_t now) {
     g_marlin.waitingForCmdOk = true;
+    g_marlin.usbCmdInFlight.store(true, std::memory_order_release);
     g_marlin.activeCmdKind = kind;
     g_marlin.activeCmdIsLong = isLong;
     g_marlin.cmdSentMs = now;
@@ -297,6 +472,302 @@ void failAllPendingExecLocked(const char* reason, uint32_t now) {
     }
     g_marlin.cmdHead = 0;
     g_marlin.cmdCount = 0;
+    g_marlin.sdListQueued = false;
+    g_marlin.sdListRefreshing = false;
+}
+
+bool equalsIgnoreCaseAscii(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) return false;
+    while (*a != '\0' && *b != '\0') {
+        if (tolower(static_cast<unsigned char>(*a)) != tolower(static_cast<unsigned char>(*b))) {
+            return false;
+        }
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+bool strncasecmpAscii(const char* a, const char* b, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        if (a[i] == '\0' || b[i] == '\0') {
+            return a[i] == b[i];
+        }
+        if (tolower(static_cast<unsigned char>(a[i])) != tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool containsIgnoreCaseAscii(const char* haystack, const char* needle) {
+    if (haystack == nullptr || needle == nullptr || needle[0] == '\0') {
+        return false;
+    }
+    size_t nLen = strlen(needle);
+    for (const char* p = haystack; *p != '\0'; ++p) {
+        if (strncasecmpAscii(p, needle, nLen)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool endsWithIgnoreCaseAscii(const char* str, size_t strLen, const char* suffix) {
+    size_t sufLen = strlen(suffix);
+    if (strLen < sufLen) {
+        return false;
+    }
+    return strncasecmpAscii(str + (strLen - sufLen), suffix, sufLen);
+}
+
+bool hasHiddenOrSystemSegment(const char* path, size_t len) {
+    if (path == nullptr || len == 0) {
+        return true;
+    }
+    size_t segStart = 0;
+    for (size_t i = 0; i <= len; ++i) {
+        if (i == len || path[i] == '/' || path[i] == '\\') {
+            size_t segLen = i - segStart;
+            if (segLen > 0) {
+                if (path[segStart] == '.') {
+                    return true; // .Spotlight-V100, .Trashes, .fseventsd, ._plik.gcode
+                }
+                if (segLen == 25 && strncasecmpAscii(path + segStart, "System Volume Information", 25)) {
+                    return true;
+                }
+            }
+            segStart = i + 1;
+        }
+    }
+    return false;
+}
+
+bool isAllowedSdGcodePath(const char* path, size_t len) {
+    if (path == nullptr || len == 0) {
+        return false;
+    }
+    if (path[len - 1] == '/' || path[len - 1] == '\\') {
+        return false;
+    }
+    if (hasHiddenOrSystemSegment(path, len)) {
+        return false;
+    }
+    return endsWithIgnoreCaseAscii(path, len, ".gcode") ||
+           endsWithIgnoreCaseAscii(path, len, ".gco");
+}
+
+bool parseM20LFileLine(const char* line, SdFileEntry& outEntry) {
+    if (line == nullptr || line[0] == '\0') {
+        return false;
+    }
+    const char* p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '\0') return false;
+
+    const char* shortStart = p;
+    while (*p != '\0' && *p != ' ' && *p != '\t') p++;
+    size_t shortLen = static_cast<size_t>(p - shortStart);
+    if (shortLen == 0 || shortLen >= sizeof(outEntry.shortPath)) {
+        return false;
+    }
+
+    while (*p == ' ' || *p == '\t') p++;
+    if (!isdigit(static_cast<unsigned char>(*p))) {
+        return false;
+    }
+    uint64_t sizeBytes = 0;
+    while (isdigit(static_cast<unsigned char>(*p))) {
+        sizeBytes = sizeBytes * 10ULL + static_cast<uint64_t>(*p - '0');
+        p++;
+    }
+
+    const char* longStart = nullptr;
+    size_t longLen = 0;
+    if (*p == ' ' || *p == '\t') {
+        p++; // W M20 L po rozmiarze jest pojedyncza spacja przed dluga nazwa
+        while (*p == ' ' || *p == '\t') p++;
+        longStart = p;
+        longLen = strlen(longStart);
+        while (longLen > 0 && (longStart[longLen - 1] == ' ' || longStart[longLen - 1] == '\t')) {
+            longLen--;
+        }
+    }
+    if (longStart == nullptr || longLen == 0) {
+        longStart = shortStart;
+        longLen = shortLen;
+    }
+    if (longLen >= sizeof(outEntry.longPath)) {
+        return false;
+    }
+
+    if (hasHiddenOrSystemSegment(shortStart, shortLen) ||
+        !isAllowedSdGcodePath(longStart, longLen)) {
+        return false;
+    }
+
+    memcpy(outEntry.shortPath, shortStart, shortLen);
+    outEntry.shortPath[shortLen] = '\0';
+    memcpy(outEntry.longPath, longStart, longLen);
+    outEntry.longPath[longLen] = '\0';
+    outEntry.sizeBytes = sizeBytes;
+    return true;
+}
+
+bool validateSafeSdPathArg(const String& raw, char* outBuf, size_t maxLen) {
+    if (outBuf == nullptr || maxLen < 2) {
+        return false;
+    }
+    const char* s = raw.c_str();
+    size_t len = raw.length();
+    size_t start = 0;
+    while (start < len && (s[start] == ' ' || s[start] == '\t' || s[start] == '/')) {
+        start++;
+    }
+    size_t end = len;
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n')) {
+        end--;
+    }
+    size_t cleanLen = end - start;
+    if (cleanLen == 0 || cleanLen >= maxLen) {
+        return false;
+    }
+    for (size_t i = start; i < end; ++i) {
+        char c = s[i];
+        if (c == '\r' || c == '\n' || c == '\\') {
+            return false;
+        }
+        if (c == '.' && i + 1 < end && s[i + 1] == '.') {
+            return false;
+        }
+    }
+    memcpy(outBuf, s + start, cleanLen);
+    outBuf[cleanLen] = '\0';
+    return true;
+}
+
+bool resolveSdPathLocked(const char* query, char* outShort, size_t shortMax, char* outLong, size_t longMax) {
+    if (query == nullptr || query[0] == '\0' || g_marlin.sdFiles == nullptr) {
+        return false;
+    }
+    for (size_t i = 0; i < g_marlin.sdFilesCount; ++i) {
+        const SdFileEntry& e = g_marlin.sdFiles[i];
+        if (equalsIgnoreCaseAscii(e.shortPath, query) || equalsIgnoreCaseAscii(e.longPath, query)) {
+            if (outShort != nullptr && shortMax > 0) {
+                strncpy(outShort, e.shortPath, shortMax - 1);
+                outShort[shortMax - 1] = '\0';
+            }
+            if (outLong != nullptr && longMax > 0) {
+                strncpy(outLong, e.longPath, longMax - 1);
+                outLong[longMax - 1] = '\0';
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void removeSdEntryLocked(const char* shortPath, uint32_t now) {
+    if (shortPath == nullptr || shortPath[0] == '\0' || g_marlin.sdFiles == nullptr) {
+        return;
+    }
+    for (size_t i = 0; i < g_marlin.sdFilesCount; ++i) {
+        if (equalsIgnoreCaseAscii(g_marlin.sdFiles[i].shortPath, shortPath)) {
+            for (size_t j = i + 1; j < g_marlin.sdFilesCount; ++j) {
+                g_marlin.sdFiles[j - 1] = g_marlin.sdFiles[j];
+            }
+            g_marlin.sdFilesCount--;
+            g_marlin.sdListUpdatedMs = now;
+            g_marlin.sdListSeq++;
+            break;
+        }
+    }
+}
+
+void cleanupSpoolStorage() {
+    if (g_marlin.spoolWriteFile) {
+        g_marlin.spoolWriteFile.close();
+    }
+    g_marlin.writeStageLen = 0;
+    g_marlin.littleFsDeferredOpen = false;
+    g_marlin.littleFsPrebufLen = 0;
+    g_marlin.littleFsUploadStartMs = 0;
+    g_marlin.gcodeSource.close();
+    g_marlin.streamProgressBytes.store(0, std::memory_order_relaxed);
+    g_marlin.activeSpoolSource = BridgeSpoolSource::NONE;
+    if (g_marlin.littleFsReady && LittleFS.exists(BridgeConfig::LITTLEFS_SPOOL_PATH)) {
+        if (LittleFS.remove(BridgeConfig::LITTLEFS_SPOOL_PATH)) {
+            Serial.println("[FS] Usunieto plik tymczasowy /spool.gcode");
+        }
+    }
+}
+
+size_t computeLittleFsMaxBytes() {
+    if (!g_marlin.littleFsReady) {
+        return 0;
+    }
+    size_t fsTotal = LittleFS.totalBytes();
+    size_t fsUsed = LittleFS.usedBytes();
+    size_t fsFree = (fsTotal >= fsUsed) ? (fsTotal - fsUsed) : 0;
+    if (fsFree <= BridgeConfig::LITTLEFS_SAFETY_MARGIN_BYTES) {
+        return 0;
+    }
+    return fsFree - BridgeConfig::LITTLEFS_SAFETY_MARGIN_BYTES;
+}
+
+bool flushLittleFsWriteStage() {
+    if (g_marlin.writeStageLen == 0) {
+        return true;
+    }
+    if (!g_marlin.spoolWriteFile) {
+        return false;
+    }
+    size_t written = g_marlin.spoolWriteFile.write(g_marlin.fileIoBuf, g_marlin.writeStageLen);
+    if (written != g_marlin.writeStageLen) {
+        return false;
+    }
+    g_marlin.writeStageLen = 0;
+    return true;
+}
+
+bool openAndFlushDeferredLittleFs() {
+    if (!g_marlin.littleFsDeferredOpen) {
+        return true;
+    }
+    if (!g_marlin.littleFsReady) {
+        g_marlin.lastError = "LittleFS niedostepny";
+        return false;
+    }
+    g_marlin.spoolWriteFile = LittleFS.open(BridgeConfig::LITTLEFS_SPOOL_PATH, FILE_WRITE);
+    if (!g_marlin.spoolWriteFile) {
+        g_marlin.lastError = "Blad otwarcia /spool.gcode w LittleFS";
+        return false;
+    }
+
+    size_t offset = 0;
+    while (offset < g_marlin.littleFsPrebufLen) {
+        size_t rem = g_marlin.littleFsPrebufLen - offset;
+        if (rem >= sizeof(g_marlin.fileIoBuf)) {
+            size_t written = g_marlin.spoolWriteFile.write(
+                g_marlin.psramBuf + offset, sizeof(g_marlin.fileIoBuf));
+            if (written != sizeof(g_marlin.fileIoBuf)) {
+                g_marlin.lastError = "Blad zapisu bufora wstepnego LittleFS";
+                return false;
+            }
+            offset += sizeof(g_marlin.fileIoBuf);
+            if ((offset & 0xFFFFU) == 0) {
+                vTaskDelay(1);
+            }
+        } else {
+            memcpy(g_marlin.fileIoBuf, g_marlin.psramBuf + offset, rem);
+            g_marlin.writeStageLen = rem;
+            offset += rem;
+        }
+    }
+
+    g_marlin.littleFsDeferredOpen = false;
+    g_marlin.littleFsPrebufLen = 0;
+    return true;
 }
 
 String sanitizeSdFilename(const String& rawName) {
@@ -400,23 +871,28 @@ void parseTemperatureLine(const String& line) {
     }
 }
 
-// Wyciaga kolejna niepusta linie G-code (bez komentarzy) do stalego bufora char[] bez alokacji sterty
+// Wyciaga kolejna niepusta linie G-code (bez komentarzy) z GcodeSource bez alokacji sterty
 bool extractNextGcodeLineBuf(char* outBuf, size_t maxLen, size_t& outLen) {
-    while (g_marlin.streamOffset < g_marlin.uploadLen) {
-        size_t start = g_marlin.streamOffset;
-        size_t end = start;
-        while (end < g_marlin.uploadLen && g_marlin.psramBuf[end] != '\n') {
-            end++;
-        }
-        g_marlin.streamOffset = (end < g_marlin.uploadLen) ? (end + 1) : end;
-
+    uint8_t byte = 0;
+    while (g_marlin.gcodeSource.position() < g_marlin.gcodeSource.totalSize()) {
         size_t len = 0;
         bool leading = true;
-        for (size_t i = start; i < end; ++i) {
-            char c = static_cast<char>(g_marlin.psramBuf[i]);
-            if (c == '\r') continue;
-            if (c == ';') break;
-            if (leading && (c == ' ' || c == '\t')) continue;
+        bool inComment = false;
+        while (g_marlin.gcodeSource.readByte(byte)) {
+            char c = static_cast<char>(byte);
+            if (c == '\n') {
+                break;
+            }
+            if (c == '\r' || inComment) {
+                continue;
+            }
+            if (c == ';') {
+                inComment = true;
+                continue;
+            }
+            if (leading && (c == ' ' || c == '\t')) {
+                continue;
+            }
             leading = false;
             if (len < maxLen - 1 && len < 80) {
                 outBuf[len++] = c;
@@ -486,15 +962,134 @@ void abortSdTransferCleanly() {
             Serial.printf("[SD] Awaryjne zamkniecie: %.*s", static_cast<int>(len), buf);
         }
     }
+    cleanupSpoolStorage();
     g_marlin.sdOpenedFile = false;
     g_marlin.uploadState = BridgeUploadState::IDLE;
     g_marlin.sdInFlight = 0;
     g_marlin.sdInFlightBytes = 0;
+    g_marlin.sdStallProbeCount = 0;
 }
 
-void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving, uint32_t resendLineNum) {
+// Wykrywa standardowe i lekko uszkodzone potwierdzenia SD (np. "ok N123 P15 B15" lub "okPN123 P15 B15")
+void parseSdAckLine(const char* line,
+                    uint32_t minLine,
+                    uint32_t maxLineExclusive,
+                    bool& outHasAckLine,
+                    uint32_t& outAckLine,
+                    bool& outUnnumberedOk,
+                    bool& outWasRepaired) {
+    outHasAckLine = false;
+    outAckLine = 0;
+    outUnnumberedOk = false;
+    outWasRepaired = false;
+    if (line == nullptr || line[0] == '\0') {
+        return;
+    }
+
+    bool strictOk = isMarlinOkLine(line);
+    bool looseOkPrefix = (strncmp(line, "ok", 2) == 0);
+    uint32_t bestLine = 0;
+    bool foundLine = false;
+
+    for (const char* p = line; *p != '\0'; ++p) {
+        if (*p != 'N') {
+            continue;
+        }
+        // Wymagaj separatora lub prefiksu ok/P przed N<liczba>
+        if (p > line) {
+            char prev = p[-1];
+            if (prev != ' ' && prev != '\t' && prev != 'k' && prev != 'P') {
+                continue;
+            }
+        }
+        if (!isdigit(static_cast<unsigned char>(p[1]))) {
+            continue;
+        }
+        char* endPtr = nullptr;
+        unsigned long val = strtoul(p + 1, &endPtr, 10);
+        if (endPtr == nullptr || endPtr == p + 1) {
+            continue;
+        }
+        if (*endPtr != ' ' && *endPtr != '\t' && *endPtr != '\0') {
+            continue;
+        }
+        if (val >= minLine && val < maxLineExclusive) {
+            // Jesli linia nie zaczyna sie od "ok", wymagaj sufiksu ADVANCED_OK (" P<liczba>")
+            bool hasAdvOkSuffix = false;
+            const char* q = endPtr;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q == 'P' && isdigit(static_cast<unsigned char>(q[1]))) {
+                hasAdvOkSuffix = true;
+            }
+            if (looseOkPrefix || hasAdvOkSuffix) {
+                uint32_t lineVal = static_cast<uint32_t>(val);
+                if (!foundLine || lineVal > bestLine) {
+                    bestLine = lineVal;
+                    foundLine = true;
+                }
+            }
+        }
+    }
+
+    if (foundLine) {
+        outHasAckLine = true;
+        outAckLine = bestLine;
+        outWasRepaired = !strictOk;
+    } else if (strictOk) {
+        outUnnumberedOk = true;
+    }
+}
+
+void acknowledgeSdLineOne() {
+    const SentSdLine* acked = findSdHistory(g_marlin.sdAckedLine);
+    if (acked != nullptr && g_marlin.sdInFlightBytes >= acked->len) {
+        g_marlin.sdInFlightBytes -= acked->len;
+    } else if (g_marlin.sdInFlight == 1) {
+        g_marlin.sdInFlightBytes = 0;
+    }
+    g_marlin.sdAckedLine++;
+    g_marlin.sdInFlight--;
+}
+
+bool processSdResendReplay(uint32_t now) {
+    if (g_marlin.sdReplayFromLine == 0) {
+        return false;
+    }
+    if (now < g_marlin.sdResendWaitUntilMs || g_marlin.sdInFlight > 0) {
+        return true;
+    }
+    if (g_marlin.sdReplayFromLine >= g_marlin.sdLineNumber) {
+        g_marlin.sdReplayFromLine = 0;
+        return false;
+    }
+    const SentSdLine* hist = findSdHistory(g_marlin.sdReplayFromLine);
+    if (hist == nullptr) {
+        g_marlin.lastError = "Brak linii w historii do Resend";
+        abortSdTransferCleanly();
+        return true;
+    }
+    if (g_marlin.usb->sendRaw(hist->formatted, hist->len)) {
+        g_marlin.sdInFlight = 1;
+        g_marlin.sdInFlightBytes = hist->len;
+        g_marlin.sdReplayFromLine++;
+        g_marlin.sdLastActivityMs = now;
+        g_marlin.sdStallProbeCount = 0;
+        if (g_marlin.sdReplayFromLine >= g_marlin.sdLineNumber) {
+            g_marlin.sdReplayFromLine = 0;
+        }
+    }
+    return true;
+}
+
+void processSdTransfer(uint16_t unnumberedOkCount,
+                       bool hasAckThroughLine,
+                       uint32_t ackThroughLine,
+                       bool gotOpenFailed,
+                       bool gotDoneSaving,
+                       uint32_t resendLineNum) {
     if (g_marlin.usb == nullptr || !g_marlin.usb->isConnected()) {
         g_marlin.lastError = "Utracono polaczenie USB podczas zapisu na SD";
+        cleanupSpoolStorage();
         g_marlin.uploadState = BridgeUploadState::IDLE;
         g_marlin.sdInFlight = 0;
         g_marlin.sdInFlightBytes = 0;
@@ -504,6 +1099,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
     if (gotOpenFailed) {
         g_marlin.lastError = "Blad otwarcia pliku na karcie SD (brak karty SD?)";
         Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+        cleanupSpoolStorage();
         g_marlin.sdOpenedFile = false;
         g_marlin.uploadState = BridgeUploadState::IDLE;
         g_marlin.sdInFlight = 0;
@@ -514,15 +1110,18 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
     uint32_t now = millis();
 
     if (resendLineNum > 0) {
-        if (g_marlin.sdResendCount >= 10) {
-            g_marlin.lastError = "Zbyt wiele bledow Resend podczas zapisu SD";
-            Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
-            abortSdTransferCleanly();
-            return;
-        }
-        // Jesli juz czekamy na oproznienie bufora po tym samym Resend, nie nabijaj licznika ponownie
-        if (g_marlin.sdReplayFromLine != resendLineNum || now >= g_marlin.sdResendWaitUntilMs) {
-            g_marlin.sdResendCount++;
+        bool fromProbeAhead = (resendLineNum >= g_marlin.sdLineNumber && g_marlin.sdStallProbeCount > 0);
+        if (!fromProbeAhead) {
+            if (g_marlin.sdResendCount >= 10) {
+                g_marlin.lastError = "Zbyt wiele bledow Resend podczas zapisu SD";
+                Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+                abortSdTransferCleanly();
+                return;
+            }
+            // Jesli juz czekamy na oproznienie bufora po tym samym Resend, nie nabijaj licznika ponownie
+            if (g_marlin.sdReplayFromLine != resendLineNum || now >= g_marlin.sdResendWaitUntilMs) {
+                g_marlin.sdResendCount++;
+            }
         }
         g_marlin.sdInFlight = 0;
         g_marlin.sdInFlightBytes = 0;
@@ -530,31 +1129,50 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
         g_marlin.sdReplayFromLine = resendLineNum;
         g_marlin.sdResendWaitUntilMs = now + 20;
         g_marlin.sdLastActivityMs = now;
+        g_marlin.sdStallProbeCount = 0;
         return;
     }
 
-    if (okCount > 0) {
-        while (okCount > 0 && g_marlin.sdInFlight > 0) {
-            const SentSdLine* acked = findSdHistory(g_marlin.sdAckedLine);
-            if (acked != nullptr && g_marlin.sdInFlightBytes >= acked->len) {
-                g_marlin.sdInFlightBytes -= acked->len;
-            } else if (g_marlin.sdInFlight == 1) {
-                g_marlin.sdInFlightBytes = 0;
+    if (hasAckThroughLine || unnumberedOkCount > 0) {
+        if (hasAckThroughLine) {
+            while (g_marlin.sdInFlight > 0 && g_marlin.sdAckedLine <= ackThroughLine) {
+                acknowledgeSdLineOne();
             }
-            g_marlin.sdAckedLine++;
-            g_marlin.sdInFlight--;
-            okCount--;
+        }
+        while (unnumberedOkCount > 0 && g_marlin.sdInFlight > 0) {
+            acknowledgeSdLineOne();
+            unnumberedOkCount--;
         }
         g_marlin.sdLastActivityMs = now;
+        g_marlin.sdStallProbeCount = 0;
         if (g_marlin.sdReplayFromLine == 0) {
             g_marlin.sdResendCount = 0;
         }
     } else if ((g_marlin.uploadState == BridgeUploadState::STARTING_PRINT ||
                 g_marlin.uploadState == BridgeUploadState::SD_REFRESHING) &&
                gotDoneSaving) {
-        g_marlin.sdInFlight = 0;
-        g_marlin.sdInFlightBytes = 0;
+        // Odswiez znacznik czasu i poczekaj na wlasciwe "ok" z M29 przed wyslaniem M21/M20 L
         g_marlin.sdLastActivityMs = now;
+        g_marlin.sdStallProbeCount = 0;
+    }
+
+    // Jesli ok zostalo calkowicie zgubione po UART, ponow najstarsza linie z historii po 3.5 s ciszy
+    BridgeUploadState curState = g_marlin.uploadState.load();
+    if (g_marlin.sdInFlight > 0 &&
+        g_marlin.sdOpenedFile &&
+        g_marlin.sdReplayFromLine == 0 &&
+        (curState == BridgeUploadState::SD_STREAMING || curState == BridgeUploadState::SD_CLOSING) &&
+        (now - g_marlin.sdLastActivityMs >= 3500) &&
+        g_marlin.sdStallProbeCount < 2) {
+        const SentSdLine* probe = findSdHistory(g_marlin.sdAckedLine);
+        if (probe != nullptr && g_marlin.usb->sendRaw(probe->formatted, probe->len)) {
+            g_marlin.sdStallProbeCount++;
+            g_marlin.sdLastActivityMs = now;
+            Serial.printf("[SD] Brak ok od 3.5s -> sonda odzyskiwania linii N%lu (proba=%u)\n",
+                          static_cast<unsigned long>(g_marlin.sdAckedLine),
+                          static_cast<unsigned int>(g_marlin.sdStallProbeCount));
+            return;
+        }
     }
 
     if (g_marlin.sdInFlight > 0 && (now - g_marlin.sdLastActivityMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS)) {
@@ -563,13 +1181,13 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                       g_marlin.lastError.c_str(),
                       static_cast<int>(g_marlin.uploadState.load()),
                       g_marlin.sdInFlight,
-                      static_cast<unsigned int>(g_marlin.streamOffset),
+                      static_cast<unsigned int>(g_marlin.gcodeSource.position()),
                       static_cast<unsigned int>(g_marlin.uploadLen));
         abortSdTransferCleanly();
         return;
     }
 
-    switch (g_marlin.uploadState.load()) {
+    switch (curState) {
         case BridgeUploadState::SD_OPENING: {
             if (g_marlin.waitingForCmdOk) {
                 if (now - g_marlin.cmdSentMs < 1500) {
@@ -591,10 +1209,10 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 g_marlin.sdAckedLine = 0;
                 g_marlin.sdOpenedFile = false;
                 g_marlin.sdResendCount = 0;
+                g_marlin.sdStallProbeCount = 0;
                 g_marlin.sdReplayFromLine = 0;
                 g_marlin.sdInFlight = 1;
                 g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
-                g_marlin.sdOpenedFile = false;
                 g_marlin.sdLastActivityMs = now;
                 recordSdHistory(0, buf, len);
                 g_marlin.uploadState = BridgeUploadState::SD_STREAMING;
@@ -621,35 +1239,13 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                     g_marlin.sdInFlight = 1;
                     g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
                     g_marlin.sdLastActivityMs = now;
+                    g_marlin.sdStallProbeCount = 0;
                 }
                 break;
             }
 
-            // Najpierw ewentualny replay linii po Resend (pojedynczo po odczekaniu na oproznienie RX Marlina)
-            if (g_marlin.sdReplayFromLine > 0) {
-                if (now < g_marlin.sdResendWaitUntilMs || g_marlin.sdInFlight > 0) {
-                    return;
-                }
-                if (g_marlin.sdReplayFromLine >= g_marlin.sdLineNumber) {
-                    g_marlin.sdReplayFromLine = 0;
-                } else {
-                    const SentSdLine* hist = findSdHistory(g_marlin.sdReplayFromLine);
-                    if (hist == nullptr) {
-                        g_marlin.lastError = "Brak linii w historii do Resend";
-                        abortSdTransferCleanly();
-                        return;
-                    }
-                    if (g_marlin.usb->sendRaw(hist->formatted, hist->len)) {
-                        g_marlin.sdInFlight = 1;
-                        g_marlin.sdInFlightBytes = hist->len;
-                        g_marlin.sdReplayFromLine++;
-                        g_marlin.sdLastActivityMs = now;
-                        if (g_marlin.sdReplayFromLine >= g_marlin.sdLineNumber) {
-                            g_marlin.sdReplayFromLine = 0;
-                        }
-                    }
-                    return;
-                }
+            if (processSdResendReplay(now)) {
+                return;
             }
 
             // Pakujemy wiele krotkich linii do jednej paczki USB w ramach okna bajtowego (bez przepelniania RX Marlina)
@@ -664,7 +1260,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
 
                 while ((g_marlin.sdInFlight + batchLines) < SD_MAX_IN_FLIGHT_LINES &&
                        (g_marlin.sdInFlightBytes + batchLen) < SD_MAX_IN_FLIGHT_BYTES) {
-                    size_t prevOffset = g_marlin.streamOffset;
+                    size_t prevOffset = g_marlin.gcodeSource.position();
                     char rawCmd[84];
                     size_t rawLen = 0;
                     if (!extractNextGcodeLineBuf(rawCmd, sizeof(rawCmd), rawLen)) {
@@ -679,11 +1275,11 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                         continue;
                     }
 
-                    if (batchLines > 0 &&
+                    if ((g_marlin.sdInFlight + batchLines) > 0 &&
                         (batchLen + fmtLen > SD_TX_BATCH_MAX ||
                          g_marlin.sdInFlightBytes + batchLen + fmtLen > SD_MAX_IN_FLIGHT_BYTES)) {
                         // Cofnij offset i wyslij zebrana paczke natychmiast
-                        g_marlin.streamOffset = prevOffset;
+                        g_marlin.gcodeSource.seek(prevOffset);
                         break;
                     }
 
@@ -710,10 +1306,14 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
             if (eof && g_marlin.sdReplayFromLine == 0) {
                 g_marlin.uploadState = BridgeUploadState::SD_CLOSING;
             }
+            g_marlin.streamProgressBytes.store(g_marlin.gcodeSource.position(), std::memory_order_relaxed);
             break;
         }
 
         case BridgeUploadState::SD_CLOSING: {
+            if (processSdResendReplay(now)) {
+                return;
+            }
             if (g_marlin.sdInFlight > 0) {
                 return; // Poczekaj na potwierdzenie wszystkich linii przed M29
             }
@@ -743,6 +1343,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 return; // Poczekaj na ok / Done saving file po M29
             }
             recordCompletedSdTransfer(now);
+            cleanupSpoolStorage();
             char buf[48];
             size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber, "M21", buf, sizeof(buf));
             if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
@@ -751,6 +1352,21 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 g_marlin.sdLineNumber++;
                 startWaitingCmd(ActiveCmdKind::MANUAL_CMD, false, 0, now);
                 g_marlin.uploadState.store(BridgeUploadState::IDLE);
+                // Odswiez rowniez cache M20 L po zakonczeniu M21
+                if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                    if (!g_marlin.sdListQueued && !g_marlin.sdListRefreshing &&
+                        g_marlin.cmdCount < CMD_QUEUE_MAX) {
+                        size_t tail = (g_marlin.cmdHead + g_marlin.cmdCount) % CMD_QUEUE_MAX;
+                        QueuedCmd& q = g_marlin.cmdQueue[tail];
+                        q = QueuedCmd{};
+                        strncpy(q.text, "M20 L", sizeof(q.text) - 1);
+                        q.isSdList = true;
+                        q.customTimeoutMs = SD_LIST_TIMEOUT_MS;
+                        g_marlin.cmdCount++;
+                        g_marlin.sdListQueued = true;
+                    }
+                    xSemaphoreGive(g_marlin.mutex);
+                }
             }
             break;
         }
@@ -760,6 +1376,7 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
                 return; // Poczekaj na ok / Done saving file po M29
             }
             recordCompletedSdTransfer(now);
+            cleanupSpoolStorage();
             char cmd[64];
             snprintf(cmd, sizeof(cmd), "M23 %s", g_marlin.targetFilename.c_str());
             char buf[96];
@@ -788,11 +1405,18 @@ void processSdTransfer(uint16_t okCount, bool gotOpenFailed, bool gotDoneSaving,
 
 } // namespace
 
-bool MarlinBridge::begin(UsbPrinterHost* usbHost) {
+bool MarlinBridge::begin(UsbPrinterHost* usbHost, bool littleFsReady) {
     g_marlin.usb = usbHost;
+    g_marlin.littleFsReady = littleFsReady;
     g_marlin.mutex = xSemaphoreCreateMutex();
     if (g_marlin.mutex == nullptr) {
         return false;
+    }
+
+    g_marlin.gcodeSource.setIoBuffer(g_marlin.fileIoBuf, sizeof(g_marlin.fileIoBuf));
+    if (g_marlin.littleFsReady && LittleFS.exists(BridgeConfig::LITTLEFS_SPOOL_PATH)) {
+        LittleFS.remove(BridgeConfig::LITTLEFS_SPOOL_PATH);
+        Serial.println("[FS] Usunieto pozostaly /spool.gcode z poprzedniej sesji");
     }
 
     if (psramFound()) {
@@ -806,6 +1430,10 @@ bool MarlinBridge::begin(UsbPrinterHost* usbHost) {
         g_marlin.consoleRing = static_cast<ConsoleEntry*>(
             ps_malloc(sizeof(ConsoleEntry) * BridgeConfig::CONSOLE_RING_CAPACITY));
         g_marlin.execPoolMem = static_cast<uint8_t*>(ps_malloc(EXEC_SLOTS * EXEC_BUF_BYTES));
+        g_marlin.sdFiles = static_cast<SdFileEntry*>(
+            ps_malloc(sizeof(SdFileEntry) * BridgeConfig::SD_LIST_MAX_FILES));
+        g_marlin.sdStagingFiles = static_cast<SdFileEntry*>(
+            ps_malloc(sizeof(SdFileEntry) * BridgeConfig::SD_LIST_MAX_FILES));
     }
 
     if (g_marlin.consoleRing == nullptr) {
@@ -832,6 +1460,17 @@ bool MarlinBridge::begin(UsbPrinterHost* usbHost) {
                       static_cast<unsigned int>(EXEC_BUF_BYTES));
     }
 
+    if (g_marlin.sdFiles != nullptr) {
+        memset(g_marlin.sdFiles, 0, sizeof(SdFileEntry) * BridgeConfig::SD_LIST_MAX_FILES);
+    }
+    if (g_marlin.sdStagingFiles != nullptr) {
+        memset(g_marlin.sdStagingFiles, 0, sizeof(SdFileEntry) * BridgeConfig::SD_LIST_MAX_FILES);
+    }
+    if (g_marlin.sdFiles != nullptr && g_marlin.sdStagingFiles != nullptr) {
+        Serial.printf("[MARLIN] Bufor listy plikow SD w PSRAM: %u wpisow\n",
+                      static_cast<unsigned int>(BridgeConfig::SD_LIST_MAX_FILES));
+    }
+
     if (g_marlin.psramBuf == nullptr) {
         Serial.println("[MARLIN] OSTRZEZENIE: brak bufora PSRAM dla plikow G-code!");
     }
@@ -843,13 +1482,21 @@ void MarlinBridge::update() {
         return;
     }
 
+    struct ScopedCmdInFlightSync {
+        ~ScopedCmdInFlightSync() {
+            g_marlin.usbCmdInFlight.store(g_marlin.waitingForCmdOk, std::memory_order_release);
+        }
+    } cmdInFlightSync;
+
     static String rxLine;
     uint32_t now = millis();
     BridgeUploadState curUploadState = g_marlin.uploadState.load();
     bool isSdTransferActive = (curUploadState != BridgeUploadState::IDLE &&
                                curUploadState != BridgeUploadState::RECEIVING_HTTP);
 
-    uint16_t okCount = 0;
+    uint16_t unnumberedOkCount = 0;
+    bool hasAckThroughLine = false;
+    uint32_t ackThroughLine = 0;
     bool gotOpenFailed = false;
     bool gotDoneSaving = false;
     uint32_t resendLineNum = 0;
@@ -879,21 +1526,46 @@ void MarlinBridge::update() {
         }
 
         if (isSdTransferActive) {
-            if (isOk) {
-                okCount++;
-            }
-            if (strstr(line, "open failed") != nullptr) {
+            bool isResendLine = (strncmp(line, "Resend:", 7) == 0);
+            bool lineOpenFailed = (strstr(line, "open failed") != nullptr);
+            if (lineOpenFailed) {
                 gotOpenFailed = true;
             }
             if (strstr(line, "Done saving file") != nullptr) {
                 gotDoneSaving = true;
             }
-            if (!isOk || isErr || resendLineNum > 0 ||
+
+            bool lineHasAck = false;
+            uint32_t lineAckNum = 0;
+            bool lineUnnumberedOk = false;
+            bool lineRepaired = false;
+            if (!isErr && !isResendLine && !lineOpenFailed) {
+                parseSdAckLine(line,
+                               g_marlin.sdAckedLine,
+                               g_marlin.sdLineNumber,
+                               lineHasAck,
+                               lineAckNum,
+                               lineUnnumberedOk,
+                               lineRepaired);
+                if (lineHasAck) {
+                    if (!hasAckThroughLine || lineAckNum > ackThroughLine) {
+                        ackThroughLine = lineAckNum;
+                    }
+                    hasAckThroughLine = true;
+                } else if (lineUnnumberedOk) {
+                    unnumberedOkCount++;
+                }
+            }
+
+            bool isCleanAck = (lineHasAck && !lineRepaired) || lineUnnumberedOk;
+            if (!isCleanAck || isErr || isResendLine ||
                 strstr(line, "Writing") != nullptr ||
                 strstr(line, "Done") != nullptr ||
-                gotOpenFailed) {
-                Serial.printf("[ENDER -> ESP] %s\n", line);
-                if (isErr || gotOpenFailed) {
+                lineOpenFailed) {
+                if (Serial.availableForWrite() > 80) {
+                    Serial.printf("[ENDER -> ESP]%s %s\n", lineRepaired ? " [ACK-REC]" : "", line);
+                }
+                if (isErr || lineOpenFailed) {
                     pushConsole(ConsoleDir::RX, line, now);
                 }
             }
@@ -901,52 +1573,200 @@ void MarlinBridge::update() {
         }
 
         // Tryb komend interaktywnych / IDLE
-        bool suppressConsole = g_marlin.consoleFilterTemp.load() &&
-                               (isPureTempOk ||
-                                (g_marlin.activeCmdKind == ActiveCmdKind::TEMP_POLL &&
-                                 strncmp(line, "T:", 2) == 0));
+        bool suppressSdListConsole = (g_marlin.waitingForCmdOk &&
+                                      g_marlin.activeCmdKind == ActiveCmdKind::SD_LIST &&
+                                      !isErr);
+        bool suppressConsole = suppressSdListConsole ||
+                               (g_marlin.consoleFilterTemp.load() &&
+                                (isPureTempOk ||
+                                 (g_marlin.activeCmdKind == ActiveCmdKind::TEMP_POLL &&
+                                  strncmp(line, "T:", 2) == 0)));
         if (!suppressConsole) {
             pushConsole(ConsoleDir::RX, line, now);
         }
 
         // Nie blokuj Core 1 na 115200 UART przy duzych zrzutach (np. M503 po USB 250000)
-        if (Serial.availableForWrite() > 80) {
+        if (!suppressSdListConsole && Serial.availableForWrite() > 80) {
             Serial.printf("[ENDER -> ESP] %s\n", line);
         }
 
         if (g_marlin.waitingForCmdOk) {
             uint32_t eventNow = millis();
-            bool hasProgressData = (g_marlin.activeCmdIsLong && !isOk && !isErr);
+            bool hasProgressData = ((g_marlin.activeCmdIsLong || g_marlin.activeCmdKind == ActiveCmdKind::SD_LIST) &&
+                                    !isOk && !isErr);
             if (isBusy || hasProgressData) {
                 g_marlin.cmdLastActivityMs = eventNow;
             }
 
-            if (g_marlin.activeCmdKind == ActiveCmdKind::EXEC_CMD) {
+            if (g_marlin.activeCmdKind == ActiveCmdKind::SD_LIST) {
+                if (!isOk && !isErr) {
+                    if (strcmp(line, "Begin file list") == 0) {
+                        g_marlin.sdStagingSawBegin = true;
+                        g_marlin.sdStagingInList = true;
+                    } else if (strcmp(line, "End file list") == 0) {
+                        g_marlin.sdStagingInList = false;
+                        g_marlin.sdStagingSawEnd = true;
+                    } else if (containsIgnoreCaseAscii(line, "No media") ||
+                               containsIgnoreCaseAscii(line, "SD init fail")) {
+                        g_marlin.sdStagingNoMedia = true;
+                    } else if (g_marlin.sdStagingInList) {
+                        SdFileEntry entry;
+                        if (parseM20LFileLine(line, entry) && g_marlin.sdStagingFiles != nullptr) {
+                            if (g_marlin.sdStagingCount < BridgeConfig::SD_LIST_MAX_FILES) {
+                                g_marlin.sdStagingFiles[g_marlin.sdStagingCount++] = entry;
+                            } else {
+                                g_marlin.sdStagingTruncated = true;
+                            }
+                        }
+                    }
+                } else {
+                    bool okMedia = !isErr && !g_marlin.sdStagingNoMedia &&
+                                   (g_marlin.sdStagingSawBegin || g_marlin.sdStagingSawEnd);
+                    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                        g_marlin.sdListRefreshing = false;
+                        g_marlin.sdListValid = true;
+                        g_marlin.sdListUpdatedMs = eventNow;
+                        g_marlin.sdListSeq++;
+                        if (okMedia && g_marlin.sdFiles != nullptr && g_marlin.sdStagingFiles != nullptr) {
+                            g_marlin.sdMediaPresent = true;
+                            g_marlin.sdFilesCount = g_marlin.sdStagingCount;
+                            if (g_marlin.sdStagingCount > 0) {
+                                memcpy(g_marlin.sdFiles,
+                                       g_marlin.sdStagingFiles,
+                                       g_marlin.sdStagingCount * sizeof(SdFileEntry));
+                            }
+                            g_marlin.sdListTruncated = g_marlin.sdStagingTruncated;
+                            g_marlin.sdListError[0] = '\0';
+                        } else {
+                            g_marlin.sdMediaPresent = false;
+                            g_marlin.sdFilesCount = 0;
+                            g_marlin.sdListTruncated = false;
+                            snprintf(g_marlin.sdListError, sizeof(g_marlin.sdListError), "%s",
+                                     isErr ? line : "Brak karty SD lub blad odczytu (No media)");
+                        }
+                        xSemaphoreGive(g_marlin.mutex);
+                    }
+                    char infoBuf[96];
+                    if (okMedia) {
+                        snprintf(infoBuf, sizeof(infoBuf), "[SD] Lista plikow SD: %u (.gcode/.gco)",
+                                 static_cast<unsigned int>(g_marlin.sdStagingCount));
+                    } else {
+                        snprintf(infoBuf, sizeof(infoBuf), "[SD] Brak karty SD lub blad listy M20 L");
+                    }
+                    Serial.println(infoBuf);
+                    pushConsole(ConsoleDir::INFO, infoBuf, eventNow);
+                    g_marlin.waitingForCmdOk = false;
+                    g_marlin.activeCmdKind = ActiveCmdKind::NONE;
+                }
+            } else if (g_marlin.activeCmdKind == ActiveCmdKind::EXEC_CMD) {
+                bool execFinished = false;
+                bool chainM24 = false;
+                bool queueSdRefresh = false;
+                bool isCancelAction = (g_marlin.activeExecPostAction == ExecPostAction::SD_CANCEL_M524);
+
+                if (isCancelAction) {
+                    if (strstr(line, "//action:cancel") != nullptr ||
+                        strstr(line, "//action:notification Print Aborted") != nullptr) {
+                        g_marlin.activeCancelSawAction = true;
+                        g_marlin.activeCancelActionMs = eventNow;
+                    }
+                    if (g_marlin.activeCancelSawAction && strstr(line, "Count X:") != nullptr) {
+                        g_marlin.activeCancelSawCount = true;
+                        g_marlin.activeCancelCountMs = eventNow;
+                    }
+                }
+
                 if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                     ExecSlot* slot = findExecSlotLocked(g_marlin.activeExecId);
                     if (slot != nullptr) {
                         appendExecLineLocked(*slot, line);
-                        if (isOk) {
-                            slot->state = BridgeExecState::DONE;
-                            slot->finishedMs = eventNow;
-                        } else if (isErr) {
+                        if (isErr) {
                             slot->state = BridgeExecState::ERROR;
                             strncpy(slot->error, line, sizeof(slot->error) - 1);
                             slot->error[sizeof(slot->error) - 1] = '\0';
                             slot->finishedMs = eventNow;
+                            execFinished = true;
+                        } else if (isOk && !(isCancelAction && isPureTempOk)) {
+                            if (g_marlin.activeExecPostAction == ExecPostAction::SD_PRINT_M23_M24) {
+                                bool openFailed = (slot->buf != nullptr) &&
+                                                  (containsIgnoreCaseAscii(slot->buf, "open failed") ||
+                                                   containsIgnoreCaseAscii(slot->buf, "error:"));
+                                if (openFailed) {
+                                    slot->state = BridgeExecState::ERROR;
+                                    snprintf(slot->error, sizeof(slot->error),
+                                             "Blad otwarcia pliku na karcie SD (open failed)");
+                                    slot->finishedMs = eventNow;
+                                    execFinished = true;
+                                } else {
+                                    chainM24 = true;
+                                }
+                            } else if (g_marlin.activeExecPostAction == ExecPostAction::SD_DELETE_M30) {
+                                bool delFailed = (slot->buf != nullptr) &&
+                                                 (containsIgnoreCaseAscii(slot->buf, "Deletion failed") ||
+                                                  containsIgnoreCaseAscii(slot->buf, "open failed") ||
+                                                  containsIgnoreCaseAscii(slot->buf, "error:"));
+                                if (delFailed) {
+                                    slot->state = BridgeExecState::ERROR;
+                                    snprintf(slot->error, sizeof(slot->error),
+                                             "Nie udalo sie usunac pliku z karty SD");
+                                    slot->finishedMs = eventNow;
+                                } else {
+                                    slot->state = BridgeExecState::DONE;
+                                    slot->finishedMs = eventNow;
+                                    removeSdEntryLocked(g_marlin.activeExecTargetShort, eventNow);
+                                    queueSdRefresh = true;
+                                }
+                                execFinished = true;
+                            } else {
+                                slot->state = BridgeExecState::DONE;
+                                slot->finishedMs = eventNow;
+                                execFinished = true;
+                            }
                         }
+                    } else if ((isOk && !(isCancelAction && isPureTempOk)) || isErr) {
+                        execFinished = true;
                     }
                     xSemaphoreGive(g_marlin.mutex);
                 }
-                if (isOk || isErr) {
+
+                if (chainM24) {
+                    if (g_marlin.usb->sendRaw("M24\n", 4)) {
+                        Serial.println("[ESP -> ENDER] M24");
+                        pushConsole(ConsoleDir::TX, "M24", eventNow);
+                        g_marlin.activeExecPostAction = ExecPostAction::SD_PRINT_WAIT_M24;
+                        startWaitingCmd(ActiveCmdKind::EXEC_CMD, false, 0, eventNow);
+                    } else {
+                        if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                            ExecSlot* slot = findExecSlotLocked(g_marlin.activeExecId);
+                            if (slot != nullptr) {
+                                slot->state = BridgeExecState::ERROR;
+                                slot->finishedMs = eventNow;
+                                snprintf(slot->error, sizeof(slot->error), "Blad wysylki M24 po USB");
+                            }
+                            xSemaphoreGive(g_marlin.mutex);
+                        }
+                        execFinished = true;
+                    }
+                }
+
+                if (execFinished) {
                     g_marlin.waitingForCmdOk = false;
                     g_marlin.activeCmdKind = ActiveCmdKind::NONE;
                     g_marlin.activeExecId = 0;
+                    g_marlin.activeExecPostAction = ExecPostAction::NONE;
+                    g_marlin.activeExecTargetShort[0] = '\0';
+                    if (queueSdRefresh) {
+                        requestSdListRefresh();
+                    }
                 }
             } else {
+                bool wasSyncReset = (g_marlin.activeCmdKind == ActiveCmdKind::SYNC_RESET);
                 if (isOk || isErr) {
                     g_marlin.waitingForCmdOk = false;
                     g_marlin.activeCmdKind = ActiveCmdKind::NONE;
+                    if (isOk && wasSyncReset && !g_marlin.sdListValid) {
+                        requestSdListRefresh();
+                    }
                 }
             }
         }
@@ -956,17 +1776,23 @@ void MarlinBridge::update() {
         g_marlin.wasConnected = false;
         if (curUploadState != BridgeUploadState::IDLE &&
             curUploadState != BridgeUploadState::RECEIVING_HTTP) {
+            cleanupSpoolStorage();
             g_marlin.uploadState.store(BridgeUploadState::IDLE);
             g_marlin.sdInFlight = 0;
             g_marlin.sdInFlightBytes = 0;
         }
         if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             failAllPendingExecLocked("Brak polaczenia USB z drukarka", now);
+            g_marlin.sdListValid = false;
+            g_marlin.sdFilesCount = 0;
+            g_marlin.sdListSeq++;
             xSemaphoreGive(g_marlin.mutex);
         }
         g_marlin.waitingForCmdOk = false;
         g_marlin.activeCmdKind = ActiveCmdKind::NONE;
         g_marlin.activeExecId = 0;
+        g_marlin.activeExecPostAction = ExecPostAction::NONE;
+        g_marlin.activeExecTargetShort[0] = '\0';
         return;
     }
 
@@ -984,10 +1810,11 @@ void MarlinBridge::update() {
 
     // Priorytet 1: Trwajacy transfer pliku G-code na karte SD drukarki
     if (isSdTransferActive) {
-        if (okCount > 0) {
+        if (hasAckThroughLine || unnumberedOkCount > 0) {
             g_marlin.waitingForCmdOk = false;
         }
-        processSdTransfer(okCount, gotOpenFailed, gotDoneSaving, resendLineNum);
+        processSdTransfer(unnumberedOkCount, hasAckThroughLine, ackThroughLine,
+                          gotOpenFailed, gotDoneSaving, resendLineNum);
         return;
     }
 
@@ -1014,6 +1841,43 @@ void MarlinBridge::update() {
 
     // Oczekiwanie na zakonczenie aktywnej komendy (wstrzymuje M105!)
     if (g_marlin.waitingForCmdOk) {
+        if (g_marlin.sdCancelPreemptTemp.exchange(false) &&
+            g_marlin.activeCmdKind == ActiveCmdKind::TEMP_POLL) {
+            g_marlin.waitingForCmdOk = false;
+            g_marlin.activeCmdKind = ActiveCmdKind::NONE;
+        }
+    }
+
+    if (g_marlin.waitingForCmdOk) {
+        uint32_t checkNow = millis();
+        // MRiscoC po M524 w trakcie druku SD wysyla //action:cancel i ruch parkowania (Count X:), ale czasem pomija koncowe "ok"
+        if (g_marlin.activeCmdKind == ActiveCmdKind::EXEC_CMD &&
+            g_marlin.activeExecPostAction == ExecPostAction::SD_CANCEL_M524 &&
+            g_marlin.activeCancelSawAction) {
+            bool settledCount = g_marlin.activeCancelSawCount &&
+                                (static_cast<int32_t>(checkNow - g_marlin.activeCancelCountMs) >= 800);
+            bool settledNoMove = !g_marlin.activeCancelSawCount &&
+                                 (static_cast<int32_t>(checkNow - g_marlin.activeCancelActionMs) >= 5000) &&
+                                 (static_cast<int32_t>(checkNow - g_marlin.cmdLastActivityMs) >= 2500);
+            if (settledCount || settledNoMove) {
+                if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                    ExecSlot* slot = findExecSlotLocked(g_marlin.activeExecId);
+                    if (slot != nullptr && slot->state == BridgeExecState::RUNNING) {
+                        slot->state = BridgeExecState::DONE;
+                        slot->finishedMs = checkNow;
+                    }
+                    xSemaphoreGive(g_marlin.mutex);
+                }
+                g_marlin.waitingForCmdOk = false;
+                g_marlin.activeCmdKind = ActiveCmdKind::NONE;
+                g_marlin.activeExecId = 0;
+                g_marlin.activeExecPostAction = ExecPostAction::NONE;
+                g_marlin.activeExecTargetShort[0] = '\0';
+            }
+        }
+    }
+
+    if (g_marlin.waitingForCmdOk) {
         uint32_t checkNow = millis();
         bool inactivityTimedOut = (static_cast<int32_t>(checkNow - g_marlin.cmdLastActivityMs) >=
                                    static_cast<int32_t>(g_marlin.activeCmdInactivityMs));
@@ -1027,8 +1891,16 @@ void MarlinBridge::update() {
                           inactivityTimedOut ? 1 : 0,
                           maxTimedOut ? 1 : 0);
             pushConsole(ConsoleDir::INFO, "[TIMEOUT] Brak odpowiedzi ok z Marlina", checkNow);
+            g_marlin.usb->discardPartialRxLine();
 
-            if (g_marlin.activeCmdKind == ActiveCmdKind::EXEC_CMD && g_marlin.activeExecId > 0) {
+            if (g_marlin.activeCmdKind == ActiveCmdKind::SD_LIST) {
+                if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                    g_marlin.sdListRefreshing = false;
+                    snprintf(g_marlin.sdListError, sizeof(g_marlin.sdListError),
+                             "Timeout odczytu listy SD (M20 L)");
+                    xSemaphoreGive(g_marlin.mutex);
+                }
+            } else if (g_marlin.activeCmdKind == ActiveCmdKind::EXEC_CMD && g_marlin.activeExecId > 0) {
                 if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                     ExecSlot* slot = findExecSlotLocked(g_marlin.activeExecId);
                     if (slot != nullptr && slot->state == BridgeExecState::RUNNING) {
@@ -1043,9 +1915,17 @@ void MarlinBridge::update() {
             g_marlin.waitingForCmdOk = false;
             g_marlin.activeCmdKind = ActiveCmdKind::NONE;
             g_marlin.activeExecId = 0;
+            g_marlin.activeExecPostAction = ExecPostAction::NONE;
+            g_marlin.activeExecTargetShort[0] = '\0';
         } else {
             return;
         }
+    }
+
+    // Podczas odbioru HTTP nie wysylamy nowych komend z kolejki ani cyklicznych M105,
+    // aby kasowanie sektorow Flash w LittleFS nie nakladalo sie z ruchem USB RX (CH340G FIFO).
+    if (g_marlin.uploadState.load(std::memory_order_acquire) == BridgeUploadState::RECEIVING_HTTP) {
+        return;
     }
 
     // Priorytet 2: Kolejka komend FIFO (OctoPrint /api/printer/command oraz /api/bridge/exec)
@@ -1057,6 +1937,10 @@ void MarlinBridge::update() {
             g_marlin.cmdHead = (g_marlin.cmdHead + 1) % CMD_QUEUE_MAX;
             g_marlin.cmdCount--;
             hasNextCmd = true;
+            if (nextCmd.isSdList) {
+                g_marlin.sdListQueued = false;
+                g_marlin.sdListRefreshing = true;
+            }
             if (nextCmd.execId > 0) {
                 ExecSlot* slot = findExecSlotLocked(nextCmd.execId);
                 if (slot != nullptr) {
@@ -1070,21 +1954,49 @@ void MarlinBridge::update() {
 
     if (hasNextCmd) {
         bool isLong = isLongCommand(nextCmd.text);
-        char txBuf[132];
+        char txBuf[164];
         int txLen = snprintf(txBuf, sizeof(txBuf), "%s\n", nextCmd.text);
         if (txLen > 0 && static_cast<size_t>(txLen) < sizeof(txBuf) &&
             g_marlin.usb->sendRaw(txBuf, static_cast<size_t>(txLen))) {
             Serial.printf("[ESP -> ENDER] %s%s\n", nextCmd.text, isLong ? " [LONG]" : "");
             pushConsole(ConsoleDir::TX, nextCmd.text, now);
-            if (nextCmd.execId > 0) {
+            if (nextCmd.isSdList) {
+                g_marlin.sdStagingCount = 0;
+                g_marlin.sdStagingInList = false;
+                g_marlin.sdStagingSawBegin = false;
+                g_marlin.sdStagingSawEnd = false;
+                g_marlin.sdStagingNoMedia = false;
+                g_marlin.sdStagingTruncated = false;
+                g_marlin.activeExecId = 0;
+                g_marlin.activeExecPostAction = ExecPostAction::NONE;
+                g_marlin.activeExecTargetShort[0] = '\0';
+                startWaitingCmd(ActiveCmdKind::SD_LIST, false, SD_LIST_TIMEOUT_MS, now);
+            } else if (nextCmd.execId > 0) {
                 g_marlin.activeExecId = nextCmd.execId;
+                g_marlin.activeExecPostAction = nextCmd.postAction;
+                g_marlin.activeCancelSawAction = false;
+                g_marlin.activeCancelSawCount = false;
+                g_marlin.activeCancelActionMs = 0;
+                g_marlin.activeCancelCountMs = 0;
+                if (nextCmd.postAction == ExecPostAction::SD_CANCEL_M524) {
+                    isLong = true;
+                }
+                strncpy(g_marlin.activeExecTargetShort, nextCmd.targetShortPath,
+                        sizeof(g_marlin.activeExecTargetShort) - 1);
+                g_marlin.activeExecTargetShort[sizeof(g_marlin.activeExecTargetShort) - 1] = '\0';
                 startWaitingCmd(ActiveCmdKind::EXEC_CMD, isLong, nextCmd.customTimeoutMs, now);
             } else {
                 g_marlin.activeExecId = 0;
+                g_marlin.activeExecPostAction = ExecPostAction::NONE;
+                g_marlin.activeExecTargetShort[0] = '\0';
                 startWaitingCmd(ActiveCmdKind::MANUAL_CMD, isLong, nextCmd.customTimeoutMs, now);
             }
         } else {
-            if (nextCmd.execId > 0 && xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            if (nextCmd.isSdList && xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                g_marlin.sdListRefreshing = false;
+                snprintf(g_marlin.sdListError, sizeof(g_marlin.sdListError), "Blad wysylki M20 L po USB");
+                xSemaphoreGive(g_marlin.mutex);
+            } else if (nextCmd.execId > 0 && xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
                 ExecSlot* slot = findExecSlotLocked(nextCmd.execId);
                 if (slot != nullptr) {
                     slot->state = BridgeExecState::ERROR;
@@ -1126,10 +2038,9 @@ bool MarlinBridge::enqueueCommand(const String& gcode) {
             g_marlin.cmdCount < CMD_QUEUE_MAX) {
             size_t tail = (g_marlin.cmdHead + g_marlin.cmdCount) % CMD_QUEUE_MAX;
             QueuedCmd& q = g_marlin.cmdQueue[tail];
+            q = QueuedCmd{};
             strncpy(q.text, cleanCmd, sizeof(q.text) - 1);
             q.text[sizeof(q.text) - 1] = '\0';
-            q.execId = 0;
-            q.customTimeoutMs = 0;
             g_marlin.cmdCount++;
             added = true;
         }
@@ -1177,6 +2088,7 @@ ExecEnqueueStatus MarlinBridge::enqueueExec(const String& gcode, uint32_t& outId
 
                 size_t tail = (g_marlin.cmdHead + g_marlin.cmdCount) % CMD_QUEUE_MAX;
                 QueuedCmd& q = g_marlin.cmdQueue[tail];
+                q = QueuedCmd{};
                 strncpy(q.text, cleanCmd, sizeof(q.text) - 1);
                 q.text[sizeof(q.text) - 1] = '\0';
                 q.execId = newId;
@@ -1301,16 +2213,273 @@ bool MarlinBridge::isBusyWithSdTransfer() const {
     return g_marlin.uploadState.load() != BridgeUploadState::IDLE;
 }
 
-bool MarlinBridge::beginHttpUpload(const String& filename, size_t expectedSize, bool startPrintAfter) {
-    if (g_marlin.psramBuf == nullptr) {
-        g_marlin.lastError = "Bufor PSRAM niedostepny";
-        return false;
+namespace {
+
+ExecEnqueueStatus enqueueSdFileAction(const char* cmdPrefix,
+                                      ExecPostAction postAction,
+                                      const String& path,
+                                      uint32_t& outId,
+                                      char* outShortPath,
+                                      size_t shortMax,
+                                      char* outLongPath,
+                                      size_t longMax) {
+    outId = 0;
+    if (outShortPath != nullptr && shortMax > 0) outShortPath[0] = '\0';
+    if (outLongPath != nullptr && longMax > 0) outLongPath[0] = '\0';
+
+    if (g_marlin.uploadState.load() != BridgeUploadState::IDLE) {
+        return ExecEnqueueStatus::BUSY_SD_TRANSFER;
     }
-    if (expectedSize > g_marlin.psramCapacity) {
-        g_marlin.lastError = "Plik przekracza limit 6 MB bufora PSRAM";
-        return false;
+    if (!g_marlin.usb || !g_marlin.usb->isConnected()) {
+        return ExecEnqueueStatus::PRINTER_OFFLINE;
     }
 
+    char cleanQuery[256];
+    if (!validateSafeSdPathArg(path, cleanQuery, sizeof(cleanQuery))) {
+        return ExecEnqueueStatus::INVALID_COMMAND;
+    }
+
+    ExecEnqueueStatus status = ExecEnqueueStatus::QUEUE_FULL;
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        if (g_marlin.uploadState.load() != BridgeUploadState::IDLE) {
+            status = ExecEnqueueStatus::BUSY_SD_TRANSFER;
+        } else {
+            char resolvedShort[128] = {0};
+            char resolvedLong[256] = {0};
+            bool found = resolveSdPathLocked(cleanQuery,
+                                             resolvedShort, sizeof(resolvedShort),
+                                             resolvedLong, sizeof(resolvedLong));
+            if (!found) {
+                if (g_marlin.sdListValid && !g_marlin.sdListRefreshing) {
+                    xSemaphoreGive(g_marlin.mutex);
+                    return ExecEnqueueStatus::NOT_FOUND;
+                }
+                if (strlen(cleanQuery) >= sizeof(resolvedShort)) {
+                    xSemaphoreGive(g_marlin.mutex);
+                    return ExecEnqueueStatus::INVALID_COMMAND;
+                }
+                strncpy(resolvedShort, cleanQuery, sizeof(resolvedShort) - 1);
+                strncpy(resolvedLong, cleanQuery, sizeof(resolvedLong) - 1);
+            }
+
+            char fullCmd[160];
+            int cmdLen = snprintf(fullCmd, sizeof(fullCmd), "%s %s", cmdPrefix, resolvedShort);
+            if (cmdLen <= 0 || static_cast<size_t>(cmdLen) >= sizeof(fullCmd)) {
+                status = ExecEnqueueStatus::INVALID_COMMAND;
+            } else if (g_marlin.cmdCount < CMD_QUEUE_MAX) {
+                ExecSlot* slot = allocateExecSlotLocked();
+                if (slot != nullptr && slot->buf != nullptr) {
+                    uint32_t newId = g_marlin.nextExecId++;
+                    if (newId == 0) {
+                        newId = g_marlin.nextExecId++;
+                    }
+                    slot->id = newId;
+                    slot->state = BridgeExecState::QUEUED;
+                    strncpy(slot->command, fullCmd, sizeof(slot->command) - 1);
+                    slot->command[sizeof(slot->command) - 1] = '\0';
+                    slot->error[0] = '\0';
+                    slot->createdMs = millis();
+                    slot->startedMs = 0;
+                    slot->finishedMs = 0;
+                    slot->truncated = false;
+                    slot->len = 0;
+                    slot->buf[0] = '\0';
+
+                    size_t tail = (g_marlin.cmdHead + g_marlin.cmdCount) % CMD_QUEUE_MAX;
+                    QueuedCmd& q = g_marlin.cmdQueue[tail];
+                    q = QueuedCmd{};
+                    strncpy(q.text, fullCmd, sizeof(q.text) - 1);
+                    q.text[sizeof(q.text) - 1] = '\0';
+                    q.execId = newId;
+                    q.postAction = postAction;
+                    strncpy(q.targetShortPath, resolvedShort, sizeof(q.targetShortPath) - 1);
+                    q.targetShortPath[sizeof(q.targetShortPath) - 1] = '\0';
+                    g_marlin.cmdCount++;
+
+                    outId = newId;
+                    if (outShortPath != nullptr && shortMax > 0) {
+                        strncpy(outShortPath, resolvedShort, shortMax - 1);
+                        outShortPath[shortMax - 1] = '\0';
+                    }
+                    if (outLongPath != nullptr && longMax > 0) {
+                        strncpy(outLongPath, resolvedLong, longMax - 1);
+                        outLongPath[longMax - 1] = '\0';
+                    }
+                    status = ExecEnqueueStatus::OK;
+                }
+            }
+        }
+        xSemaphoreGive(g_marlin.mutex);
+    }
+    return status;
+}
+
+bool promotePsramUploadToLittleFs() {
+    if (!g_marlin.littleFsReady || g_marlin.psramBuf == nullptr) {
+        g_marlin.lastError = "LittleFS niedostepny po przekroczeniu 6 MB PSRAM";
+        return false;
+    }
+    if (LittleFS.exists(BridgeConfig::LITTLEFS_SPOOL_PATH)) {
+        LittleFS.remove(BridgeConfig::LITTLEFS_SPOOL_PATH);
+    }
+    g_marlin.spoolWriteFile = LittleFS.open(BridgeConfig::LITTLEFS_SPOOL_PATH, FILE_WRITE);
+    if (!g_marlin.spoolWriteFile) {
+        g_marlin.lastError = "Nie mozna utworzyc /spool.gcode na LittleFS";
+        return false;
+    }
+    size_t offset = 0;
+    while (offset < g_marlin.uploadLen) {
+        size_t chunk = g_marlin.uploadLen - offset;
+        if (chunk > BridgeConfig::GCODE_READAHEAD_BYTES) {
+            chunk = BridgeConfig::GCODE_READAHEAD_BYTES;
+        }
+        size_t written = g_marlin.spoolWriteFile.write(g_marlin.psramBuf + offset, chunk);
+        if (written != chunk) {
+            g_marlin.lastError = "Blad zapisu do LittleFS podczas przelaczenia z PSRAM";
+            return false;
+        }
+        offset += chunk;
+        if ((offset & 0xFFFFU) == 0) {
+            vTaskDelay(1);
+        }
+    }
+    g_marlin.activeSpoolSource = BridgeSpoolSource::LITTLEFS;
+    g_marlin.writeStageLen = 0;
+    Serial.printf("[FS] Przelaczono upload > 6 MB z PSRAM do LittleFS (/spool.gcode, dotychczas=%u B)\n",
+                  static_cast<unsigned int>(g_marlin.uploadLen));
+    return true;
+}
+
+} // namespace
+
+bool MarlinBridge::requestSdListRefresh() {
+    if (!isPrinterConnected() || g_marlin.uploadState.load() != BridgeUploadState::IDLE) {
+        return false;
+    }
+    bool ok = false;
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        if (g_marlin.uploadState.load() == BridgeUploadState::IDLE) {
+            if (g_marlin.sdListQueued || g_marlin.sdListRefreshing) {
+                ok = true;
+            } else if (g_marlin.cmdCount < CMD_QUEUE_MAX) {
+                size_t tail = (g_marlin.cmdHead + g_marlin.cmdCount) % CMD_QUEUE_MAX;
+                QueuedCmd& q = g_marlin.cmdQueue[tail];
+                q = QueuedCmd{};
+                strncpy(q.text, "M20 L", sizeof(q.text) - 1);
+                q.isSdList = true;
+                q.customTimeoutMs = SD_LIST_TIMEOUT_MS;
+                g_marlin.cmdCount++;
+                g_marlin.sdListQueued = true;
+                ok = true;
+            }
+        }
+        xSemaphoreGive(g_marlin.mutex);
+    }
+    return ok;
+}
+
+size_t MarlinBridge::copySdFiles(SdFileEntry* outEntries, size_t maxEntries, SdFileListSnapshot& outMeta) const {
+    outMeta = SdFileListSnapshot{};
+    if (g_marlin.mutex == nullptr) {
+        return 0;
+    }
+    size_t copied = 0;
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        outMeta.valid = g_marlin.sdListValid;
+        outMeta.refreshing = g_marlin.sdListRefreshing || g_marlin.sdListQueued;
+        outMeta.mediaPresent = g_marlin.sdMediaPresent;
+        outMeta.truncated = g_marlin.sdListTruncated;
+        outMeta.seq = g_marlin.sdListSeq;
+        outMeta.updatedMs = g_marlin.sdListUpdatedMs;
+        strncpy(outMeta.error, g_marlin.sdListError, sizeof(outMeta.error) - 1);
+        outMeta.error[sizeof(outMeta.error) - 1] = '\0';
+        outMeta.count = g_marlin.sdFilesCount;
+
+        if (outEntries != nullptr && g_marlin.sdFiles != nullptr && maxEntries > 0) {
+            size_t n = (g_marlin.sdFilesCount < maxEntries) ? g_marlin.sdFilesCount : maxEntries;
+            if (n > 0) {
+                memcpy(outEntries, g_marlin.sdFiles, n * sizeof(SdFileEntry));
+            }
+            copied = n;
+        }
+        xSemaphoreGive(g_marlin.mutex);
+    }
+    return copied;
+}
+
+ExecEnqueueStatus MarlinBridge::enqueueSdPrint(const String& path,
+                                               uint32_t& outId,
+                                               char* outShortPath,
+                                               size_t shortMax,
+                                               char* outLongPath,
+                                               size_t longMax) {
+    return enqueueSdFileAction("M23", ExecPostAction::SD_PRINT_M23_M24, path,
+                             outId, outShortPath, shortMax, outLongPath, longMax);
+}
+
+ExecEnqueueStatus MarlinBridge::enqueueSdCancel(uint32_t& outId) {
+    outId = 0;
+    if (g_marlin.uploadState.load() != BridgeUploadState::IDLE) {
+        return ExecEnqueueStatus::BUSY_SD_TRANSFER;
+    }
+    if (!isPrinterConnected()) {
+        return ExecEnqueueStatus::PRINTER_OFFLINE;
+    }
+
+    ExecEnqueueStatus status = ExecEnqueueStatus::QUEUE_FULL;
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        if (g_marlin.uploadState.load() != BridgeUploadState::IDLE) {
+            status = ExecEnqueueStatus::BUSY_SD_TRANSFER;
+        } else if (g_marlin.cmdCount < CMD_QUEUE_MAX) {
+            ExecSlot* slot = allocateExecSlotLocked();
+            if (slot != nullptr && slot->buf != nullptr) {
+                uint32_t newId = g_marlin.nextExecId++;
+                if (newId == 0) {
+                    newId = g_marlin.nextExecId++;
+                }
+                slot->id = newId;
+                slot->state = BridgeExecState::QUEUED;
+                strncpy(slot->command, "M524", sizeof(slot->command) - 1);
+                slot->command[sizeof(slot->command) - 1] = '\0';
+                slot->error[0] = '\0';
+                slot->createdMs = millis();
+                slot->startedMs = 0;
+                slot->finishedMs = 0;
+                slot->truncated = false;
+                slot->len = 0;
+                slot->buf[0] = '\0';
+
+                // Wstaw na poczatek kolejki FIFO jako komenda priorytetowa
+                g_marlin.cmdHead = (g_marlin.cmdHead + CMD_QUEUE_MAX - 1) % CMD_QUEUE_MAX;
+                QueuedCmd& q = g_marlin.cmdQueue[g_marlin.cmdHead];
+                q = QueuedCmd{};
+                strncpy(q.text, "M524", sizeof(q.text) - 1);
+                q.execId = newId;
+                q.postAction = ExecPostAction::SD_CANCEL_M524;
+                q.customTimeoutMs = 30000;
+                g_marlin.cmdCount++;
+                g_marlin.sdCancelPreemptTemp.store(true);
+
+                outId = newId;
+                status = ExecEnqueueStatus::OK;
+            }
+        }
+        xSemaphoreGive(g_marlin.mutex);
+    }
+    return status;
+}
+
+ExecEnqueueStatus MarlinBridge::enqueueSdDelete(const String& path,
+                                                uint32_t& outId,
+                                                char* outShortPath,
+                                                size_t shortMax,
+                                                char* outLongPath,
+                                                size_t longMax) {
+    return enqueueSdFileAction("M30", ExecPostAction::SD_DELETE_M30, path,
+                             outId, outShortPath, shortMax, outLongPath, longMax);
+}
+
+UploadInitStatus MarlinBridge::beginHttpUpload(const String& filename, size_t expectedSize, bool startPrintAfter) {
     bool acquired = false;
     if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
         if (g_marlin.uploadState.load() == BridgeUploadState::IDLE) {
@@ -1321,43 +2490,196 @@ bool MarlinBridge::beginHttpUpload(const String& filename, size_t expectedSize, 
     }
     if (!acquired) {
         g_marlin.lastError = "Trwa inny transfer SD";
-        return false;
+        return UploadInitStatus::BUSY;
     }
 
+    cleanupSpoolStorage();
+    g_marlin.littleFsMaxAllowed = computeLittleFsMaxBytes();
     g_marlin.targetFilename = sanitizeSdFilename(filename);
     g_marlin.startPrintAfter = startPrintAfter;
     g_marlin.uploadLen = 0;
-    g_marlin.streamOffset = 0;
+    g_marlin.streamProgressBytes.store(0, std::memory_order_relaxed);
     g_marlin.lastError = "";
     g_marlin.sdInFlight = 0;
     g_marlin.sdInFlightBytes = 0;
     g_marlin.sdReplayFromLine = 0;
-    Serial.printf("[SD] Rozpoczeto odbior pliku: %s (print=%d)\n",
-                  g_marlin.targetFilename.c_str(), startPrintAfter ? 1 : 0);
-    return true;
+
+    if (expectedSize > MAX_PSRAM_GCODE_BYTES || g_marlin.psramBuf == nullptr) {
+        if (!g_marlin.littleFsReady || g_marlin.littleFsMaxAllowed == 0) {
+            g_marlin.lastError = "Plik przekracza 6 MB PSRAM, a LittleFS jest niedostepny";
+            g_marlin.uploadState.store(BridgeUploadState::IDLE);
+            return UploadInitStatus::STORAGE_ERROR;
+        }
+        if (expectedSize > g_marlin.littleFsMaxAllowed) {
+            g_marlin.lastError = "Plik jest za duzy dla bufora LittleFS";
+            g_marlin.uploadState.store(BridgeUploadState::IDLE);
+            return UploadInitStatus::TOO_LARGE;
+        }
+        g_marlin.activeSpoolSource = BridgeSpoolSource::LITTLEFS;
+        g_marlin.writeStageLen = 0;
+        g_marlin.littleFsPrebufLen = 0;
+        g_marlin.littleFsUploadStartMs = millis();
+        if (g_marlin.psramBuf != nullptr) {
+            g_marlin.littleFsDeferredOpen = true;
+        } else {
+            g_marlin.littleFsDeferredOpen = false;
+            g_marlin.spoolWriteFile = LittleFS.open(BridgeConfig::LITTLEFS_SPOOL_PATH, FILE_WRITE);
+            if (!g_marlin.spoolWriteFile) {
+                g_marlin.lastError = "Blad otwarcia /spool.gcode w LittleFS";
+                g_marlin.uploadState.store(BridgeUploadState::IDLE);
+                return UploadInitStatus::STORAGE_ERROR;
+            }
+        }
+        Serial.printf("[SD] Rozpoczeto odbior duzego pliku do LittleFS (%s, oczekiwane=%u B, limit=%u B, print=%d)\n",
+                      g_marlin.targetFilename.c_str(),
+                      static_cast<unsigned int>(expectedSize),
+                      static_cast<unsigned int>(g_marlin.littleFsMaxAllowed),
+                      startPrintAfter ? 1 : 0);
+    } else {
+        g_marlin.activeSpoolSource = BridgeSpoolSource::PSRAM;
+        Serial.printf("[SD] Rozpoczeto odbior pliku do PSRAM (%s, oczekiwane=%u B, print=%d)\n",
+                      g_marlin.targetFilename.c_str(),
+                      static_cast<unsigned int>(expectedSize),
+                      startPrintAfter ? 1 : 0);
+    }
+    return UploadInitStatus::OK;
 }
 
 bool MarlinBridge::writeHttpUploadChunk(const uint8_t* data, size_t len) {
-    if (g_marlin.uploadState.load() != BridgeUploadState::RECEIVING_HTTP || g_marlin.psramBuf == nullptr) {
+    if (g_marlin.uploadState.load() != BridgeUploadState::RECEIVING_HTTP) {
         return false;
     }
-    if (g_marlin.uploadLen + len > g_marlin.psramCapacity) {
-        g_marlin.lastError = "Plik przekracza pojemnosc 6 MB PSRAM";
-        abortHttpUpload();
-        return false;
+    if (data == nullptr || len == 0) {
+        return true;
     }
-    memcpy(g_marlin.psramBuf + g_marlin.uploadLen, data, len);
-    g_marlin.uploadLen += len;
-    return true;
+
+    if (g_marlin.activeSpoolSource == BridgeSpoolSource::PSRAM) {
+        if (g_marlin.psramBuf != nullptr && g_marlin.uploadLen + len <= g_marlin.psramCapacity) {
+            memcpy(g_marlin.psramBuf + g_marlin.uploadLen, data, len);
+            g_marlin.uploadLen += len;
+            return true;
+        }
+        if (g_marlin.uploadLen + len > g_marlin.littleFsMaxAllowed) {
+            g_marlin.lastError = "Plik przekracza limit bufora LittleFS";
+            abortHttpUpload();
+            return false;
+        }
+        if (!promotePsramUploadToLittleFs()) {
+            abortHttpUpload();
+            return false;
+        }
+    }
+
+    if (g_marlin.activeSpoolSource == BridgeSpoolSource::LITTLEFS) {
+        if (g_marlin.uploadLen + len > g_marlin.littleFsMaxAllowed) {
+            g_marlin.lastError = "Plik przekracza dostepne miejsce w LittleFS";
+            abortHttpUpload();
+            return false;
+        }
+
+        if (g_marlin.littleFsDeferredOpen) {
+            const size_t deferredCap = (g_marlin.psramCapacity < 1048576U) ? g_marlin.psramCapacity : 1048576U;
+            bool usbBusy = g_marlin.usbCmdInFlight.load(std::memory_order_acquire);
+            bool withinQuietWindow = usbBusy ||
+                                     (static_cast<int32_t>(millis() - g_marlin.littleFsUploadStartMs) < 250);
+            if (g_marlin.psramBuf != nullptr && withinQuietWindow &&
+                (g_marlin.littleFsPrebufLen + len <= deferredCap)) {
+                memcpy(g_marlin.psramBuf + g_marlin.littleFsPrebufLen, data, len);
+                g_marlin.littleFsPrebufLen += len;
+                g_marlin.uploadLen += len;
+                return true;
+            }
+            if (!openAndFlushDeferredLittleFs()) {
+                abortHttpUpload();
+                return false;
+            }
+        }
+
+        if (!g_marlin.spoolWriteFile) {
+            g_marlin.lastError = "Plik bufora LittleFS nie jest otwarty";
+            abortHttpUpload();
+            return false;
+        }
+
+        size_t pos = 0;
+        while (pos < len) {
+            size_t space = sizeof(g_marlin.fileIoBuf) - g_marlin.writeStageLen;
+            size_t avail = len - pos;
+            if (g_marlin.writeStageLen == 0 && avail >= sizeof(g_marlin.fileIoBuf)) {
+                size_t written = g_marlin.spoolWriteFile.write(data + pos, sizeof(g_marlin.fileIoBuf));
+                if (written != sizeof(g_marlin.fileIoBuf)) {
+                    g_marlin.lastError = "Blad zapisu paczki do LittleFS";
+                    abortHttpUpload();
+                    return false;
+                }
+                pos += sizeof(g_marlin.fileIoBuf);
+                g_marlin.uploadLen += sizeof(g_marlin.fileIoBuf);
+            } else {
+                size_t copyLen = (avail < space) ? avail : space;
+                memcpy(g_marlin.fileIoBuf + g_marlin.writeStageLen, data + pos, copyLen);
+                g_marlin.writeStageLen += copyLen;
+                pos += copyLen;
+                g_marlin.uploadLen += copyLen;
+                if (g_marlin.writeStageLen == sizeof(g_marlin.fileIoBuf)) {
+                    if (!flushLittleFsWriteStage()) {
+                        g_marlin.lastError = "Blad zapisu bufora 4 KB do LittleFS";
+                        abortHttpUpload();
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    return false;
 }
 
 bool MarlinBridge::finishHttpUpload() {
     if (g_marlin.uploadState.load() != BridgeUploadState::RECEIVING_HTTP) {
         return false;
     }
-    Serial.printf("[SD] Odebrano do PSRAM %u bajtow -> start zapisu na SD...\n",
-                  static_cast<unsigned int>(g_marlin.uploadLen));
-    g_marlin.streamOffset = 0;
+
+    BridgeSpoolSource usedSource = g_marlin.activeSpoolSource;
+    if (usedSource == BridgeSpoolSource::LITTLEFS) {
+        if (g_marlin.littleFsDeferredOpen && !openAndFlushDeferredLittleFs()) {
+            abortHttpUpload();
+            return false;
+        }
+        if (!flushLittleFsWriteStage()) {
+            g_marlin.lastError = "Blad koncowego zapisu LittleFS";
+            abortHttpUpload();
+            return false;
+        }
+        if (g_marlin.spoolWriteFile) {
+            g_marlin.spoolWriteFile.close();
+        }
+        if (!g_marlin.gcodeSource.openLittleFs(BridgeConfig::LITTLEFS_SPOOL_PATH, g_marlin.uploadLen)) {
+            g_marlin.lastError = "Nie udalo sie otworzyc /spool.gcode do odczytu";
+            abortHttpUpload();
+            return false;
+        }
+        Serial.printf("[SD] Odebrano do LittleFS %u bajtow -> start zapisu na SD...\n",
+                      static_cast<unsigned int>(g_marlin.uploadLen));
+    } else if (usedSource == BridgeSpoolSource::PSRAM) {
+        if (!g_marlin.gcodeSource.openPsram(g_marlin.psramBuf, g_marlin.uploadLen)) {
+            g_marlin.lastError = "Blad inicjalizacji zrodla PSRAM";
+            abortHttpUpload();
+            return false;
+        }
+        Serial.printf("[SD] Odebrano do PSRAM %u bajtow -> start zapisu na SD...\n",
+                      static_cast<unsigned int>(g_marlin.uploadLen));
+    } else {
+        abortHttpUpload();
+        return false;
+    }
+
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        g_marlin.telemetry.lastSpoolSource = usedSource;
+        xSemaphoreGive(g_marlin.mutex);
+    }
+
+    g_marlin.streamProgressBytes.store(0, std::memory_order_relaxed);
     g_marlin.sdInFlight = 0;
     g_marlin.sdInFlightBytes = 0;
     g_marlin.sdReplayFromLine = 0;
@@ -1368,13 +2690,17 @@ bool MarlinBridge::finishHttpUpload() {
 }
 
 void MarlinBridge::abortHttpUpload() {
+    cleanupSpoolStorage();
     g_marlin.uploadState.store(BridgeUploadState::IDLE);
     g_marlin.uploadLen = 0;
-    g_marlin.streamOffset = 0;
 }
 
 BridgeUploadState MarlinBridge::getUploadState() const {
     return g_marlin.uploadState.load();
+}
+
+BridgeSpoolSource MarlinBridge::getActiveSpoolSource() const {
+    return g_marlin.activeSpoolSource;
 }
 
 String MarlinBridge::getLastError() const {
@@ -1382,7 +2708,7 @@ String MarlinBridge::getLastError() const {
 }
 
 size_t MarlinBridge::getUploadProgressBytes() const {
-    return g_marlin.streamOffset;
+    return g_marlin.streamProgressBytes.load(std::memory_order_relaxed);
 }
 
 size_t MarlinBridge::getUploadTotalBytes() const {

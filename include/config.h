@@ -4,7 +4,7 @@
 
 namespace BridgeConfig {
     // Wersja firmware mostka
-    constexpr const char* FW_VERSION = "1.2.2-etap3";
+    constexpr const char* FW_VERSION = "1.3.0-etap5";
 
     // Port diagnostyczny UART (logi przez Serial)
     constexpr uint32_t DEBUG_SERIAL_BAUD = 115200;
@@ -25,6 +25,14 @@ namespace BridgeConfig {
     constexpr size_t CONSOLE_RING_CAPACITY = 128;
     constexpr size_t CONSOLE_LINE_MAX = 128;
 
-    // Domyslny rozmiar bufora strumieniowego w PSRAM dla G-code (2 MB)
-    constexpr size_t PSRAM_STREAM_BUFFER_BYTES = 2 * 1024 * 1024;
+    // Limit bufora G-code w PSRAM (<= 6 MB bez zapisu na Flash)
+    constexpr size_t PSRAM_STREAM_BUFFER_BYTES = 6 * 1024 * 1024;
+
+    // Hybrydowy bufor LittleFS dla duzych plikow G-code (> 6 MB)
+    constexpr const char* LITTLEFS_SPOOL_PATH = "/spool.gcode";
+    constexpr size_t LITTLEFS_SAFETY_MARGIN_BYTES = 64 * 1024;
+    constexpr size_t GCODE_READAHEAD_BYTES = 4096;
+
+    // Maksymalna liczba plikow SD (.gcode/.gco) utrzymywana w pamieci podr. M20 L
+    constexpr size_t SD_LIST_MAX_FILES = 256;
 }

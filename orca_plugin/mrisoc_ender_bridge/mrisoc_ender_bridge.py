@@ -4,8 +4,8 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "MRiscoC Ender 3 V2 Bridge"
-# version = "1.2.2"
-# description = "Sterowanie Ender 3 V2 (MRiscoC), wykresy live, UBL/Tramming/BLTouch/Kinematyka, MPC/PID, motywy LCD C11 i konsola"
+# version = "1.3.0"
+# description = "Sterowanie Ender 3 V2 (MRiscoC), Karta SD (M20/M23/M30/M524), wykresy live, UBL/Tramming/BLTouch/Kinematyka, MPC/PID, motywy LCD C11 i konsola"
 # author = "djnrg"
 # ///
 
@@ -1098,22 +1098,13 @@ class BridgeHttpClient:
         payload = {"commands": command} if isinstance(command, list) else {"command": command}
         self.request_json("POST", "/api/printer/command", payload=payload, timeout=4.0)
 
-    def exec_command(
+    def _poll_exec_id(
         self,
-        command: str,
+        exec_id: int,
+        label: str,
         timeout_s: float = 190.0,
-        custom_timeout_ms: int = 0,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
-        req_body: dict[str, Any] = {"command": command}
-        if custom_timeout_ms > 0:
-            req_body["timeoutMs"] = custom_timeout_ms
-
-        _, queued = self.request_json("POST", "/api/bridge/exec", payload=req_body, timeout=5.0)
-        if not isinstance(queued, dict) or "id" not in queued:
-            raise BridgeConnectionError("Nieprawidłowa odpowiedź kolejkowania /api/bridge/exec")
-
-        exec_id = int(queued["id"])
         deadline = time.monotonic() + timeout_s
         poll_delay = 0.15
         last_out_len = -1
@@ -1146,7 +1137,64 @@ class BridgeHttpClient:
             if poll_delay < 0.35:
                 poll_delay = 0.30
 
-        raise BridgeConnectionError(f"Przekroczono czas oczekiwania na wykonanie {command} (id={exec_id})")
+        raise BridgeConnectionError(f"Przekroczono czas oczekiwania na wykonanie {label} (id={exec_id})")
+
+    def exec_command(
+        self,
+        command: str,
+        timeout_s: float = 190.0,
+        custom_timeout_ms: int = 0,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        req_body: dict[str, Any] = {"command": command}
+        if custom_timeout_ms > 0:
+            req_body["timeoutMs"] = custom_timeout_ms
+
+        _, queued = self.request_json("POST", "/api/bridge/exec", payload=req_body, timeout=5.0)
+        if not isinstance(queued, dict) or "id" not in queued:
+            raise BridgeConnectionError("Nieprawidłowa odpowiedź kolejkowania /api/bridge/exec")
+
+        return self._poll_exec_id(
+            int(queued["id"]),
+            command,
+            timeout_s=timeout_s,
+            on_progress=on_progress,
+        )
+
+    def get_sd_files(self, refresh: bool = False, wait_refresh: bool = True, timeout_s: float = 35.0) -> dict[str, Any]:
+        path = "/api/bridge/sd/files?refresh=1" if refresh else "/api/bridge/sd/files"
+        _, data = self.request_json("GET", path, timeout=5.0)
+        if not isinstance(data, dict):
+            return {}
+        if not wait_refresh or not data.get("refreshing", False):
+            return data
+
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            time.sleep(0.20)
+            _, data = self.request_json("GET", "/api/bridge/sd/files", timeout=5.0)
+            if isinstance(data, dict) and not data.get("refreshing", False):
+                return data
+        return data if isinstance(data, dict) else {}
+
+    def print_sd_file(self, path: str) -> dict[str, Any]:
+        _, queued = self.request_json("POST", "/api/bridge/sd/print", payload={"path": path}, timeout=5.0)
+        if not isinstance(queued, dict) or "id" not in queued:
+            raise BridgeConnectionError("Nieprawidłowa odpowiedź /api/bridge/sd/print")
+        return self._poll_exec_id(int(queued["id"]), f"M23/M24 {path}", timeout_s=20.0)
+
+    def cancel_sd_print(self) -> dict[str, Any]:
+        _, queued = self.request_json("POST", "/api/bridge/sd/cancel", timeout=5.0)
+        if not isinstance(queued, dict) or "id" not in queued:
+            raise BridgeConnectionError("Nieprawidłowa odpowiedź /api/bridge/sd/cancel")
+        return self._poll_exec_id(int(queued["id"]), "M524", timeout_s=20.0)
+
+    def delete_sd_file(self, path: str) -> dict[str, Any]:
+        encoded = urllib.parse.quote(path.lstrip("/"), safe="/")
+        _, queued = self.request_json("DELETE", f"/api/files/local/{encoded}", timeout=5.0)
+        if not isinstance(queued, dict) or "id" not in queued:
+            raise BridgeConnectionError("Nieprawidłowa odpowiedź DELETE /api/files/local")
+        return self._poll_exec_id(int(queued["id"]), f"M30 {path}", timeout_s=20.0)
 
     def get_console(self, since: int = 0) -> dict[str, Any]:
         _, data = self.request_json("GET", f"/api/bridge/console?since={int(since)}", timeout=5.0)
@@ -1458,6 +1506,31 @@ PANEL_HTML = r"""<!DOCTYPE html>
     font-weight: 600;
   }
   .cmp-table td:first-child { text-align: left; font-weight: 600; color: #cbd5e1; }
+  .sd-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .sd-table th, .sd-table td {
+    border-bottom: 1px solid #253042;
+    padding: 8px 8px;
+    text-align: left;
+    vertical-align: middle;
+  }
+  .sd-table th {
+    background: #131923;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .sd-table tr:hover td {
+    background: #141c28;
+  }
+  .sd-name-main { font-weight: 600; color: #e6edf3; word-break: break-word; }
+  .sd-name-short { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); }
+  .sd-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
   .stat-row {
     display: flex;
     flex-wrap: wrap;
@@ -1621,6 +1694,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <button class="tab-btn" id="tabBtn-thermal" onclick="switchTab('thermal')">Termika (MPC &amp; PID)</button>
     <button class="tab-btn" id="tabBtn-kinematics" onclick="switchTab('kinematics')">Kinematyka (C100–C125)</button>
     <button class="tab-btn" id="tabBtn-lcd" onclick="switchTab('lcd')">Motywy LCD (C11)</button>
+    <button class="tab-btn" id="tabBtn-sd" onclick="switchTab('sd')">Karta SD</button>
     <button class="tab-btn" id="tabBtn-console" onclick="switchTab('console')">Konsola i Backup C10</button>
   </div>
 
@@ -2221,7 +2295,55 @@ PANEL_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- TAB 5: KONSOLA I BACKUP -->
+  <!-- TAB 6: KARTA SD DRUKARKI -->
+  <div id="tab-sd" class="tab-panel">
+    <div class="card">
+      <div class="header-top">
+        <div>
+          <div class="section-title" style="margin:0;">Pliki na karcie SD drukarki (M20 L / M23+M24 / M30 / M524)</div>
+          <div class="sub">Wyświetlane są pliki <code>.gcode</code> i <code>.gco</code> (również z podkatalogów projektów, z pominięciem plików ukrytych macOS).</div>
+        </div>
+        <div class="row" style="margin-top:0;">
+          <button id="sdRefreshBtn" onclick="refreshSdFiles(true)">Odśwież (M20 L)</button>
+          <button id="sdCancelBtn" class="danger" onclick="cancelSdPrint()">Anuluj druk (M524)</button>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:10px;">
+        <input id="sdSearchInput" type="text" class="grow" placeholder="Filtruj po nazwie pliku lub folderu..." oninput="renderSdFilesTable()">
+        <select id="sdFolderSelect" onchange="renderSdFilesTable()" style="min-width:190px;">
+          <option value="__all__">Wszystkie foldery</option>
+        </select>
+      </div>
+
+      <div class="stat-row" id="sdStatsRow">
+        <span class="stat-pill" id="sdCountPill">Pliki SD: --</span>
+        <span class="stat-pill" id="sdMediaPill">Karta SD: --</span>
+        <span class="stat-pill" id="sdSpoolPill">Bufor hybrydowy: PSRAM &le; 6 MB | LittleFS &gt; 6 MB</span>
+      </div>
+
+      <div id="sdWarnBox" class="warn-box" style="display:none;"></div>
+
+      <div style="overflow-x:auto;">
+        <table class="sd-table">
+          <thead>
+            <tr>
+              <th>Plik G-code</th>
+              <th>Folder</th>
+              <th>Ścieżka 8.3 (Marlin)</th>
+              <th style="text-align:right;">Rozmiar</th>
+              <th style="text-align:right;">Akcje</th>
+            </tr>
+          </thead>
+          <tbody id="sdTableBody">
+            <tr><td colspan="5" class="sub">Kliknij „Odśwież (M20 L)”, aby pobrać listę plików z karty SD drukarki.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 7: KONSOLA I BACKUP -->
   <div id="tab-console" class="tab-panel">
     <div class="card">
       <div class="header-top" style="margin-bottom:8px;">
@@ -2293,6 +2415,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
   let lcdElements = [];
   let lcdPresets = {};
   let lcdTheme = {};
+  let sdFilesData = null;
+  let sdActionBusy = false;
+  let lastBridgeStatus = {};
   let bannerSource = "";
   let bridgeWasOffline = false;
   let lastBridgeErr = "";
@@ -2328,7 +2453,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
 
   window.switchTab = function (tabId) {
-    ["main", "level", "thermal", "kinematics", "lcd", "console"].forEach(function (id) {
+    ["main", "level", "thermal", "kinematics", "lcd", "sd", "console"].forEach(function (id) {
       document.getElementById("tabBtn-" + id).classList.toggle("active", id === tabId);
       document.getElementById("tab-" + id).classList.toggle("active", id === tabId);
     });
@@ -2347,6 +2472,13 @@ PANEL_HTML = r"""<!DOCTYPE html>
     }
     if (tabId === "lcd") {
       drawLcdPreviewCanvas();
+    }
+    if (tabId === "sd") {
+      if (!sdFilesData) {
+        refreshSdFiles(false);
+      } else {
+        renderSdFilesTable();
+      }
     }
   };
 
@@ -3478,6 +3610,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const qBadge = document.getElementById("quickTempBadge");
 
     if (!msg.bridgeOnline) {
+      lastBridgeStatus = {};
       httpBadge.textContent = "ESP32 Offline";
       httpBadge.className = "badge err";
       usbBadge.textContent = "USB: Nieznany";
@@ -3487,6 +3620,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
       sysMeta.textContent = "Docelowy host: " + (msg.effectiveHost || msg.configuredHost || "--");
       bridgeWasOffline = true;
       if (msg.error) showBanner("Brak połączenia z mostkiem: " + msg.error, "err", "bridge_offline");
+      renderSdFilesTable();
       return;
     }
 
@@ -3498,6 +3632,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     }
 
     const st = msg.status || {};
+    lastBridgeStatus = st;
     httpBadge.textContent = "Mostek Online";
     httpBadge.className = "badge ok";
 
@@ -3511,7 +3646,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
     if (st.sdBusy && st.sdTotal > 0) {
       const pct = Math.round((100 * (st.sdProgress || 0)) / st.sdTotal);
-      sdBadge.textContent = "SD: Zapis " + pct + "%";
+      const srcTag = (st.spoolSource && st.spoolSource !== "none") ? (" [" + st.spoolSource + "]") : "";
+      sdBadge.textContent = "SD: Zapis " + pct + "%" + srcTag;
       sdBadge.className = "badge warn";
       sdProg.style.display = "block";
       sdProg.max = st.sdTotal;
@@ -3544,14 +3680,18 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const fsTotalMb = (Number(st.fsTotal || 0) / 1048576).toFixed(2);
     const rssi = st.wifiRssi ? (st.wifiRssi + " dBm") : "--";
     const activeHost = msg.effectiveHost || msg.configuredHost || "--";
+    const lastSpool = (st.lastSpoolSource && st.lastSpoolSource !== "none") ? (" (" + st.lastSpoolSource + ")") : "";
     sysMeta.textContent =
       "Host: " + activeHost +
       " | FW: " + (st.fwVersion || "--") +
       " | Wi-Fi: " + rssi +
       " | PSRAM: " + psramMb + " MB" +
       " | FS: " + fsFreeMb + "/" + fsTotalMb + " MB" +
-      " | Resend: " + (st.resendTotal || 0) +
+      " | Resend: " + (st.resendTotal || 0) + lastSpool +
       " | USB Drop/Err: " + (st.usbRxDrop || 0) + "/" + (st.usbRxErr || 0);
+    document.getElementById("sdSpoolPill").textContent =
+      "Bufor hybrydowy: PSRAM \u2264 6 MB | LittleFS > 6 MB (wolne: " + fsFreeMb + " MB)";
+    renderSdButtonsState();
 
     const bridgeErr = st.lastError ? String(st.lastError) : "";
     if (bridgeErr) {
@@ -3945,6 +4085,214 @@ PANEL_HTML = r"""<!DOCTYPE html>
     postAction("save_eeprom");
   };
 
+  /* ===================== KARTA SD DRUKARKI ===================== */
+  function formatSdBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b >= 1048576) return (b / 1048576).toFixed(2) + " MB";
+    if (b >= 1024) return (b / 1024).toFixed(1) + " KB";
+    return b + " B";
+  }
+
+  function renderSdButtonsState() {
+    const canOperate = !!(lastBridgeStatus && lastBridgeStatus.connected && !lastBridgeStatus.sdBusy && !sdActionBusy);
+    const refBtn = document.getElementById("sdRefreshBtn");
+    const canBtn = document.getElementById("sdCancelBtn");
+    if (refBtn) refBtn.disabled = !canOperate;
+    if (canBtn) canBtn.disabled = !canOperate;
+    document.querySelectorAll("button[data-sd-act='1']").forEach(function (b) {
+      b.disabled = !canOperate;
+    });
+  }
+
+  function populateSdFolderOptions(files) {
+    const sel = document.getElementById("sdFolderSelect");
+    if (!sel) return;
+    const prev = sel.value || "__all__";
+    const folders = new Set();
+    let hasRoot = false;
+    files.forEach(function (f) {
+      const fld = String(f.folder || "");
+      if (fld) folders.add(fld);
+      else hasRoot = true;
+    });
+    sel.innerHTML = "";
+    const optAll = document.createElement("option");
+    optAll.value = "__all__";
+    optAll.textContent = "Wszystkie foldery (" + files.length + ")";
+    sel.appendChild(optAll);
+    if (hasRoot) {
+      const optRoot = document.createElement("option");
+      optRoot.value = "";
+      optRoot.textContent = "/ (Katalog główny)";
+      sel.appendChild(optRoot);
+    }
+    Array.from(folders).sort().forEach(function (fld) {
+      const opt = document.createElement("option");
+      opt.value = fld;
+      opt.textContent = fld + "/";
+      sel.appendChild(opt);
+    });
+    if (Array.from(sel.options).some(function (o) { return o.value === prev; })) {
+      sel.value = prev;
+    } else {
+      sel.value = "__all__";
+    }
+  }
+
+  window.renderSdFilesTable = function () {
+    const tbody = document.getElementById("sdTableBody");
+    const countPill = document.getElementById("sdCountPill");
+    const mediaPill = document.getElementById("sdMediaPill");
+    const warnBox = document.getElementById("sdWarnBox");
+    if (!tbody) return;
+
+    if (!sdFilesData) {
+      countPill.textContent = "Pliki SD: --";
+      mediaPill.textContent = "Karta SD: --";
+      warnBox.style.display = "none";
+      renderSdButtonsState();
+      return;
+    }
+
+    const files = Array.isArray(sdFilesData.files) ? sdFilesData.files : [];
+    populateSdFolderOptions(files);
+
+    const folderFilter = document.getElementById("sdFolderSelect").value;
+    const searchQ = (document.getElementById("sdSearchInput").value || "").trim().toLowerCase();
+
+    const filtered = files.filter(function (f) {
+      const fld = String(f.folder || "");
+      if (folderFilter !== "__all__" && fld !== folderFilter) return false;
+      if (searchQ) {
+        const hay = (String(f.path || f.display || f.name || "") + " " + String(f.shortPath || "")).toLowerCase();
+        if (hay.indexOf(searchQ) < 0) return false;
+      }
+      return true;
+    });
+
+    countPill.textContent = "Pliki SD: " + filtered.length + (filtered.length !== files.length ? (" / " + files.length) : "");
+    mediaPill.textContent = sdFilesData.mediaPresent ? (sdFilesData.refreshing ? "Karta SD: Odświeżanie..." : "Karta SD: Gotowa") : "Karta SD: Brak / Błąd";
+
+    const warns = [];
+    if (sdFilesData.error) warns.push(String(sdFilesData.error));
+    if (sdFilesData.truncated) warns.push("Lista została przycięta do 256 plików (.gcode/.gco).");
+    if (warns.length > 0) {
+      warnBox.textContent = warns.join(" ");
+      warnBox.style.display = "block";
+    } else {
+      warnBox.style.display = "none";
+    }
+
+    tbody.innerHTML = "";
+    if (filtered.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.className = "sub";
+      td.textContent = files.length === 0
+        ? (sdFilesData.mediaPresent ? "Brak plików .gcode / .gco na karcie SD." : "Włóż kartę microSD do drukarki i kliknij Odśwież (M20 L).")
+        : "Brak plików pasujących do filtra.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      renderSdButtonsState();
+      return;
+    }
+
+    filtered.forEach(function (f) {
+      const tr = document.createElement("tr");
+      const longPath = String(f.path || f.display || f.name || "");
+      const shortPath = String(f.shortPath || longPath);
+      const baseName = String(f.name || longPath);
+      const folder = String(f.folder || "");
+
+      const tdName = document.createElement("td");
+      const divMain = document.createElement("div");
+      divMain.className = "sd-name-main";
+      divMain.textContent = baseName;
+      tdName.appendChild(divMain);
+      if (longPath !== baseName) {
+        const divFull = document.createElement("div");
+        divFull.className = "sub";
+        divFull.textContent = longPath;
+        tdName.appendChild(divFull);
+      }
+
+      const tdFolder = document.createElement("td");
+      tdFolder.className = "sub";
+      tdFolder.textContent = folder ? (folder + "/") : "/";
+
+      const tdShort = document.createElement("td");
+      const spanShort = document.createElement("span");
+      spanShort.className = "sd-name-short";
+      spanShort.textContent = shortPath;
+      tdShort.appendChild(spanShort);
+
+      const tdSize = document.createElement("td");
+      tdSize.style.textAlign = "right";
+      tdSize.textContent = formatSdBytes(f.size);
+
+      const tdAct = document.createElement("td");
+      const actWrap = document.createElement("div");
+      actWrap.className = "sd-actions";
+
+      const printBtn = document.createElement("button");
+      printBtn.setAttribute("data-sd-act", "1");
+      printBtn.textContent = "Drukuj";
+      printBtn.onclick = function () { printSdFile(shortPath, longPath); };
+
+      const delBtn = document.createElement("button");
+      delBtn.setAttribute("data-sd-act", "1");
+      delBtn.className = "danger";
+      delBtn.textContent = "Usuń";
+      delBtn.onclick = function () { deleteSdFile(shortPath, longPath); };
+
+      actWrap.appendChild(printBtn);
+      actWrap.appendChild(delBtn);
+      tdAct.appendChild(actWrap);
+
+      tr.appendChild(tdName);
+      tr.appendChild(tdFolder);
+      tr.appendChild(tdShort);
+      tr.appendChild(tdSize);
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+    });
+    renderSdButtonsState();
+  };
+
+  window.refreshSdFiles = function (forceRefresh) {
+    sdActionBusy = true;
+    renderSdButtonsState();
+    postAction("load_sd_files", { refresh: forceRefresh !== false });
+  };
+
+  window.printSdFile = function (shortPath, longPath) {
+    if (!confirm("Uruchomić wydruk z karty SD?\n\nPlik: " + longPath + "\nŚcieżka 8.3 (M23/M24): " + shortPath)) {
+      return;
+    }
+    sdActionBusy = true;
+    renderSdButtonsState();
+    postAction("sd_print", { path: shortPath, longPath: longPath });
+  };
+
+  window.deleteSdFile = function (shortPath, longPath) {
+    if (!confirm("Czy na pewno TRWALE usunąć plik z karty SD drukarki (M30)?\n\nPlik: " + longPath + "\nŚcieżka 8.3: " + shortPath)) {
+      return;
+    }
+    sdActionBusy = true;
+    renderSdButtonsState();
+    postAction("sd_delete", { path: shortPath, longPath: longPath });
+  };
+
+  window.cancelSdPrint = function () {
+    if (!confirm("Anulować bieżący wydruk z karty SD zalecaną przez MRiscoC komendą M524?")) {
+      return;
+    }
+    sdActionBusy = true;
+    renderSdButtonsState();
+    postAction("sd_cancel");
+  };
+
   document.getElementById("cmdInput").addEventListener("keydown", function (ev) {
     if (ev.key === "Enter") {
       ev.preventDefault();
@@ -4183,6 +4531,21 @@ PANEL_HTML = r"""<!DOCTYPE html>
         return;
       }
 
+      if (msg.type === "sd_files") {
+        sdActionBusy = false;
+        if (msg.data && typeof msg.data === "object") {
+          sdFilesData = msg.data;
+        }
+        renderSdFilesTable();
+        return;
+      }
+
+      if (msg.type === "sd_action_done") {
+        sdActionBusy = false;
+        renderSdButtonsState();
+        return;
+      }
+
       if (msg.type === "console") {
         if (typeof msg.filterTemp === "boolean") document.getElementById("filterTempChk").checked = msg.filterTemp;
         if (msg.reset) {
@@ -4269,6 +4632,9 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._temp_history: deque[dict[str, Any]] = deque(maxlen=900)
         self._last_mesh: dict[str, Any] | None = None
         self._last_m503: dict[str, Any] | None = None
+        self._sd_files_cache: dict[str, Any] | None = None
+        self._last_connected: bool | None = None
+        self._last_sd_busy: bool = False
         self._client = BridgeHttpClient(self._host, self._fallback_host)
 
     def get_name(self) -> str:
@@ -4362,6 +4728,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 history = list(self._temp_history)
                 cached_m503 = self._last_m503
                 cached_mesh = self._last_mesh
+                cached_sd = copy.deepcopy(self._sd_files_cache)
             self._safe_post({
                 "type": "config",
                 "host": host,
@@ -4377,6 +4744,8 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 self._safe_post({"type": "m503_data", "data": cached_m503})
             if cached_mesh is not None:
                 self._safe_post({"type": "mesh_data", "mesh": cached_mesh, "source": "cache"})
+            if cached_sd is not None:
+                self._safe_post({"type": "sd_files", "data": cached_sd})
             self._wake_event.set()
             return
 
@@ -4508,6 +4877,30 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         if msg_type == "export_c11":
             self._spawn_worker(self._handle_export_c11, payload)
+            return
+
+        if msg_type == "load_sd_files":
+            self._spawn_worker(self._handle_load_sd_files, bool(payload.get("refresh", False)), True)
+            return
+
+        if msg_type == "sd_print":
+            self._spawn_worker(
+                self._handle_sd_print,
+                str(payload.get("path", "")),
+                str(payload.get("longPath", "")),
+            )
+            return
+
+        if msg_type == "sd_cancel":
+            self._spawn_worker(self._handle_sd_cancel)
+            return
+
+        if msg_type == "sd_delete":
+            self._spawn_worker(
+                self._handle_sd_delete,
+                str(payload.get("path", "")),
+                str(payload.get("longPath", "")),
+            )
             return
 
     def _run_calib_steps(
@@ -5559,12 +5952,74 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "text": f"Błąd zmiany filtra M105: {exc}",
             })
 
+    def _handle_load_sd_files(self, refresh: bool = False, notify_errors: bool = True) -> None:
+        try:
+            data = self._client.get_sd_files(refresh=refresh, wait_refresh=True, timeout_s=35.0)
+            with self._state_lock:
+                self._sd_files_cache = data
+            self._safe_post({"type": "sd_files", "data": data})
+        except (BridgeHttpError, BridgeConnectionError) as exc:
+            self._safe_post({"type": "sd_action_done"})
+            if notify_errors:
+                self._safe_post({
+                    "type": "notice",
+                    "level": "err",
+                    "text": f"Błąd odczytu listy SD: {exc}",
+                })
+
+    def _run_sd_action(self, label: str, fn: Callable[[], dict[str, Any]], ok_msg: str, refresh_after: bool = False) -> None:
+        try:
+            snap = fn()
+            if not snap.get("ok", False):
+                err = str(snap.get("error") or snap.get("output") or snap.get("state") or "Błąd operacji SD")
+                self._safe_post({"type": "sd_action_done"})
+                self._safe_post({"type": "notice", "level": "err", "text": f"{label}: {err}", "logToConsole": True})
+                return
+            if refresh_after:
+                self._handle_load_sd_files(refresh=True, notify_errors=False)
+            else:
+                self._safe_post({"type": "sd_action_done"})
+            self._safe_post({"type": "notice", "level": "ok", "text": ok_msg, "logToConsole": True})
+            self._wake_event.set()
+        except (BridgeHttpError, BridgeConnectionError) as exc:
+            self._safe_post({"type": "sd_action_done"})
+            self._safe_post({"type": "notice", "level": "err", "text": f"{label}: {exc}", "logToConsole": True})
+
+    def _handle_sd_print(self, path: str, long_path: str = "") -> None:
+        disp = long_path or path
+        self._run_sd_action(
+            "Start druku SD",
+            lambda: self._client.print_sd_file(path),
+            f"Uruchomiono wydruk z karty SD: {disp}",
+            refresh_after=False,
+        )
+
+    def _handle_sd_cancel(self) -> None:
+        self._run_sd_action(
+            "Anulowanie druku (M524)",
+            self._client.cancel_sd_print,
+            "Wysłano bezpieczne anulowanie druku z karty SD (M524).",
+            refresh_after=False,
+        )
+
+    def _handle_sd_delete(self, path: str, long_path: str = "") -> None:
+        disp = long_path or path
+        self._run_sd_action(
+            "Usuwanie pliku SD (M30)",
+            lambda: self._client.delete_sd_file(path),
+            f"Usunięto plik z karty SD: {disp}",
+            refresh_after=True,
+        )
+
     def _poll_once(self) -> None:
         with self._state_lock:
             ui_ready = self._ui_ready
             configured_host = self._host
             last_uptime = self._last_uptime_ms
             since = self._console_last_seq
+            prev_connected = self._last_connected
+            prev_sd_busy = self._last_sd_busy
+            cached_sd = self._sd_files_cache
 
         if not ui_ready:
             return
@@ -5574,9 +6029,11 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             effective_host = self._client.get_effective_host()
             uptime_ms = int(status.get("uptimeMs", -1))
             reboot_detected = (last_uptime >= 0 and uptime_ms >= 0 and uptime_ms < last_uptime)
+            cur_connected = bool(status.get("connected", False))
+            cur_sd_busy = bool(status.get("sdBusy", False))
 
             temp_pt: dict[str, Any] | None = None
-            if status.get("connected", False):
+            if cur_connected:
                 temp_pt = {
                     "t": int(time.time() * 1000),
                     "ha": round(float(status.get("hotendActual", 0.0)), 2),
@@ -5587,11 +6044,15 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
             with self._state_lock:
                 self._last_uptime_ms = uptime_ms
+                self._last_connected = cur_connected
+                self._last_sd_busy = cur_sd_busy
                 if temp_pt is not None:
                     self._temp_history.append(temp_pt)
                 if reboot_detected:
                     self._console_last_seq = 0
                     since = 0
+                if not cur_connected:
+                    self._sd_files_cache = None
 
             self._safe_post({
                 "type": "status",
@@ -5601,6 +6062,24 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "status": status,
                 "tempPoint": temp_pt,
             })
+
+            sd_count_status = status.get("sdFilesCount")
+            cached_count = len(cached_sd.get("files", [])) if isinstance(cached_sd, dict) else -1
+            need_sd_sync = cur_connected and not cur_sd_busy and (
+                cached_sd is None
+                or bool(cached_sd.get("refreshing", False))
+                or prev_connected is False
+                or prev_sd_busy
+                or (isinstance(sd_count_status, int) and sd_count_status != cached_count)
+            )
+            if need_sd_sync:
+                try:
+                    sd_data = self._client.get_sd_files(refresh=False, wait_refresh=False)
+                    with self._state_lock:
+                        self._sd_files_cache = sd_data
+                    self._safe_post({"type": "sd_files", "data": sd_data})
+                except (BridgeHttpError, BridgeConnectionError):
+                    pass
 
             console_data = self._client.get_console(since=since)
             last_seq = int(console_data.get("lastSeq", 0))

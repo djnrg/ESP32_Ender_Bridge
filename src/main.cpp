@@ -128,7 +128,7 @@ void setup() {
         Serial.println("[ERR] Nie udalo sie uruchomic USB Host!");
     }
 
-    marlinBridge.begin(&usbHost);
+    marlinBridge.begin(&usbHost, g_littleFsReady);
     connectWiFi();
     octoServer.begin(&marlinBridge, 80, g_littleFsReady);
 }
