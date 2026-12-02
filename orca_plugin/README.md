@@ -1,9 +1,9 @@
 # MRiscoC Ender 3 V2 Bridge — Plugin dla OrcaSlicer 2.5.2
 
-Wersjonowany plugin Pythona (`v1.3.0`, wyłącznie biblioteka standardowa Pythona) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.3.0-etap5`) przez asynchroniczne HTTP REST API na porcie `80`.
+Wersjonowany plugin Pythona (`v1.4.2`, wyłącznie biblioteka standardowa Pythona) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.4.0-etap6`) przez asynchroniczne HTTP REST API na porcie `80`.
 
-## Funkcje (`v1.3.0`)
-- Zakładka **MRiscoC Panel** (`PagesPluginCapabilityBase`, 7 zakładek):
+## Funkcje (`v1.4.2`)
+- Zakładka **MRiscoC Panel** (`PagesPluginCapabilityBase`, 8 zakładek):
   - **Sterowanie i Wykres:**
     - Pasek połączenia z hostem (`http://ender3v2.local` z szybkim rozwiązywaniem IPv4, rozwijanymi opcjami `Fallback HTTP` i interwału odświeżania `1..10 s`, odpornością na chwilowe przerwy Wi-Fi w `exec_command` oraz samoznikającym/zamykalnym banerem statusu; zapis konfiguracji przez `get_config()` / `save_config()`).
     - Telemetria na żywo co 2 s: status USB drukarki, temperatury dyszy i stołu, postęp zapisu SD, wersja FW, RSSI Wi-Fi, wolny PSRAM/LittleFS, licznik `Resend`, liczniki USB `Drop/Err`.
@@ -30,6 +30,11 @@ Wersjonowany plugin Pythona (`v1.3.0`, wyłącznie biblioteka standardowa Python
     - Konsola szeregowa (`/api/bridge/console` + `/api/bridge/exec`) z obsługą prefiksów `G`, `M`, `T` i `C`, historią komend, filtrem cyklicznych `M105`, generatorem backupu `C10 .gco` z `M503` i ręcznym zapisem `M500` z potwierdzeniem.
 - Szybka akcja w menu **Plugins** (`ScriptPluginCapabilityBase`):
   - **MRiscoC Dismiss LCD (C108) & Ping** — sprawdza stan mostka i drukarki oraz zamyka oczekujące komunikaty na LCD przez `C108`.
+- **Etap 6 — SlicingPipeline, miniatury JPEG LCD i BFT (`M28 B1`):**
+  - 8. zakładka **`Slicing i Miniatury`**: status binarnego transferu SD (`M28 B1` / `Cap:BINARY_FILE_TRANSFER` / `Cap:PROUI_AML`), przełącznik trybu BFT (`POST /api/bridge/bft`), konfigurator `MRiscoCSlicingPipelineCapability` (`Step.psGCodePostProcess`) oraz trybu CLI `--postprocess` zapisywany w `~/.mrisoc_ender_bridge_pipeline.json`.
+  - Formatowanie miniatur **JPEG (`230x180`, `<= 25000 B Base64` / `<= 18.3 KB JPG`)**: konwersja znaczników `thumbnail_JPG` → `thumbnail` z długością Base64 wymaganą przez `GPreview`/`hasPreview()`, ostrzeżenie i czyszczenie niekompatybilnych miniatur PNG/QOI, wtryskiwanie nagłówków `;FLAVOR:Marlin`, `;TIME`, `;Filament used`, `;Layer height`, `;MINX..MAXZ`, `;POSTPROCESSED`.
+  - Automatyzacja poziomowania po `G28` (`ubl_load`, `aml_c29a` z `C29 A`, `adaptive_c29` pod obrys modelu z `C29 L/R/F/B`) z automatycznym zamykaniem ekranu Mesh Viewer po `G29 P1` (`C108`), opcjonalnym auto-zapisem siatki (`G29 S<slot>`, zalecany slot pomocniczy np. `6`), opcjonalnym zastępowaniem statycznego `G29 L` / `M420` oraz ochroną przed duplikacją i bez automatycznego `M500`.
+  - Inspektor lokalnych plików `.gcode` z podglądem JPEG, wbudowanym oknem podglądu i fizycznego zapisu na dysk (wybór ścieżki macOS / szybkie foldery + przycisk powrotu do pluginu) oraz bezpośrednią wysyłką na kartę SD przez `M28 B1` (PSRAM `<= 6 MB` lub LittleFS `> 6 MB`).
 
 ## Instalacja / aktualizacja w OrcaSlicer 2.5.2 (macOS)
 

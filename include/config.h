@@ -4,7 +4,7 @@
 
 namespace BridgeConfig {
     // Wersja firmware mostka
-    constexpr const char* FW_VERSION = "1.3.0-etap5";
+    constexpr const char* FW_VERSION = "1.4.0-etap6";
 
     // Port diagnostyczny UART (logi przez Serial)
     constexpr uint32_t DEBUG_SERIAL_BAUD = 115200;
@@ -35,4 +35,10 @@ namespace BridgeConfig {
 
     // Maksymalna liczba plikow SD (.gcode/.gco) utrzymywana w pamieci podr. M20 L
     constexpr size_t SD_LIST_MAX_FILES = 256;
+
+    // Parametry protokolu binarnego Marlina (M28 B1 / BINARY_FILE_TRANSFER)
+    constexpr uint16_t BFT_HEADER_TOKEN = 0xB5AD;
+    constexpr size_t BFT_CHUNK_MAX_BYTES = 96; // ss0,96,1: 10B ramki + 96B danych = 106B (<128B RX STM32)
+    constexpr uint8_t BFT_MAX_IN_FLIGHT = 1;
+    constexpr size_t BFT_HISTORY_SLOTS = 16;
 }

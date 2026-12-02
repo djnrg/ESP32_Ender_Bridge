@@ -60,7 +60,7 @@ Wdrożenie zostało rozbite na siedem niewielkich, samodzielnie testowalnych eta
 | **Etap 3** | Plugin OrcaSlicer 2.5.2 (v1.0): zakładka MRiscoC Panel, telemetria HTTP, konsola (G/M/T/C), presety filamentów, C108 | OrcaSlicer Plugin | **Plik .py na Mac** | **Wysoki (Core UI)** |
 | **Etap 4** | Narzędzia MRiscoC w pluginie: siatka M420 V \+ C29, test BLTouch M48 \+ M851/C851, kreator C35, limity C100–C102, park C125/G27, eksport C10 | OrcaSlicer Plugin | **Plik .py na Mac** | **Wysoki (Core MRiscoC)** |
 | **Etap 5** | Zarządzanie kartą SD (M20/M23/M24/M30/M524) \+ hybrydowy bufor PSRAM (≤6 MB) / LittleFS (\>6 MB) | ESP32-S3 \+ Plugin | **Wi-Fi OTA \+ .py** | **Średni (Skalowanie)** |
-| **Etap 6** | Opcjonalny: Miniatury JPEG LCD (weryfikacja BFT M28 B1) oraz SlicingPipeline (UBL/ABL/C108 i ew. Adaptive Mesh C29 A) | OrcaSlicer (+ ew. FW) | Plik .py (+ ew. OTA) | Opcjonalny / Późniejszy |
+| **Etap 6** | Zrealizowany: Miniatury JPEG LCD (BFT M28 B1), `SlicingPipeline` (AML C29 A / C29, C108, G29 S) oraz inspekcja/zapis `.gcode` | ESP32-S3 \+ Plugin | Wi-Fi OTA \+ `.py` | **Ukończony (v1.4.2)** |
 
 Po zakończeniu każdego etapu projekt pozostaje w pełni sprawny do codziennego drukowania z OrcaSlicer przez natywne OctoPrint API. Żaden etap nie wymaga przepisywania działającej transmisji USB Host.
 
@@ -131,14 +131,14 @@ Ten etap usuwa dwa główne ograniczenia użytkowe obecnego mostka: brak wglądu
 * **Wydajny odczyt z LittleFS w processSdTransfer():** Abstrakcja źródła bajtów (`GcodeSource`): dla PSRAM czyta ze wskaźnika pamięci, a dla LittleFS korzysta ze statycznego bufora read-ahead 4 KB w RAM (zero alokacji sterty w pętli). Po `M29` plik `/spool.gcode` jest automatycznie usuwany.  
 * **Kryterium ukończenia (DoD):** 1\) Plugin wyświetla rzeczywistą listę plików SD, uruchamia wybrany plik, poprawnie anuluje testowy druk przez M524 i usuwa plik przez M30; 2\) Plik \~3 MB idzie wyłącznie przez PSRAM; 3\) Plik \~8–10 MB z OrcaSlicer buforuje się w LittleFS, zapisuje na SD drukarki przez M28/M29 i startuje druk.
 
-### **Etap 6 (Opcjonalny): Miniatury JPEG LCD (BFT M28 B1) i Automatyzacja Slicingu (w tym AML 2.0)**
+### **Etap 6 (Zrealizowany — FW `1.4.0-etap6` / Plugin `v1.4.2`): Miniatury JPEG LCD (BFT M28 B1) i Automatyzacja Slicingu (w tym AML 2.0)**
 
-Etap realizowany opcjonalnie po pełnym opanowaniu Etapów 1–5. Oficjalne Wiki mriscoc/Ender3V2S1 (How-to-generate-a-gcode-preview) potwierdza, że podglądy na ekranie Ender 3 V2 muszą być w formacie JPEG (maks. 20 KB, typowo 230×180 px; zależnie od wyświetlacza DWIN / DACAI / TJC), a klasyczny zapis M28 przez OctoPrint wycina metadane i miniatury.
+Etap realizowany opcjonalnie po pełnym opanowaniu Etapów 1–5. Oficjalne Wiki mriscoc/Ender3V2S1 (How-to-generate-a-gcode-preview) oraz analiza `libproui_ubl_dwin.a` (`getFileHeader` / `hasPreview`) potwierdzają, że podglądy na ekranie Ender 3 V2 muszą być w formacie JPEG (szer. `100..230 px`, wys. `≤ 200 px`, typowo `230×180 px`, rozmiar strumienia Base64 `≤ 25000` znaków = `≤ 18750 B` binarnego JPG; w nagłówku `; thumbnail begin` należy podać długość ciągu Base64), a klasyczny zapis M28 przez OctoPrint wycina metadane i miniatury.
 
-* **Warunek wstępny — BINARY\_FILE\_TRANSFER (z Etapu 0):** Na podstawie `M115` sprawdzamy, czy Twoja kompilacja MRiscoC ma włączone `BINARY_FILE_TRANSFER` (uwaga z repozytorium MRiscoC: na płytach z MCU STM32F401RCT6 w wersjach UBL funkcja BFT bywa wyłączona z braku pamięci Flash\!). Jeśli BFT jest dostępne, implementacja trybu binarnego `M28 B1` w `MarlinBridge` pozwoli zapisywać surowe bajty G-code wraz z miniaturą JPEG i skróci czas transferu.  
-* **Natywne miniatury JPEG zamiast generatora PNG z V2:** Konfiguracja w profilu drukarki OrcaSlicer (`G-code thumbnails: 230x180/JPG`, limit \< 20 KB) plus ewentualny lekki skrypt formatujący nagłówek komentarza pod parser MRiscoC.  
-* **Opcjonalny SlicingPipelineCapabilityBase (ABL/UBL/C108 oraz AML 2.0):** Jeżeli statyczny `Machine Start G-code` nie wystarczy, dodajemy etap `psGCodePostProcess` ze współdzielonym plikiem konfiguracji JSON (rozwiązującym lukę 8.4 z V2) i zabezpieczeniem przed duplikacją komend po `G28`. Jeśli Twój build wspiera `Adaptive Mesh Leveling (AML 2.0)`, pipeline może dodatkowo policzyć obrys (bounding box) modelu z G-code i wstrzyknąć `C29` / `C29 A` do szybkiego sondowania wyłącznie pod drukowanym detalem.  
-* **Kryterium ukończenia (DoD):** Jednoznaczna decyzja na bazie wyniku BFT z Etapu 0; przy wsparciu BFT — przesłany przez Wi-Fi model wyświetla prawdziwą miniaturę JPEG na LCD Ender 3 V2; opcjonalny pipeline generuje poprawny blok startowy bez duplikacji.
+* **Warunek wstępny — BINARY\_FILE\_TRANSFER (`M28 B1`):** Na podstawie `M115` wykrywamy `BINARY_FILE_TRANSFER:1` i aktywujemy binarny transfer `M28 B1` (chunk `96 B`, sumy Fletcher-16, odzyskiwanie `rs<N>`, przełącznik `/api/bridge/bft` z automatycznym fallbackiem do ASCII `M28`), co przenosi surowe bajty G-code wraz z miniaturą JPEG w stosunku 1:1.
+* **Natywne miniatury JPEG i nagłówki MRiscoC:** Konfiguracja w profilu drukarki OrcaSlicer (`G-code thumbnails: 230x180/JPG`, strumień Base64 `≤ 25000 B`) plus konwerter `thumbnail_JPG` → `thumbnail` w pluginie (wpisujący długość Base64 wymaganą przez `hasPreview()`), czyszczenie PNG/QOI oraz wtryskiwanie `;FLAVOR:Marlin`, `;TIME`, `;Filament used`, `;Layer height`, `;MINX..MAXZ`, `;POSTPROCESSED`.
+* **SlicingPipelineCapabilityBase (`psGCodePostProcess`) i panel inspekcji/zapisu:** Etap `psGCodePostProcess` (oraz tryb CLI `--postprocess`) ze współdzielonym plikiem konfiguracji JSON i ochroną przed duplikacją komend po `G28` obsługuje `ubl_load`, `aml_c29a` (`C29 A`), `adaptive_c29` (`C29 L/R/F/B`), automatyczne zamykanie ekranu Auto Build Mesh (`C108`), opcjonalny auto-zapis siatki (`G29 S<slot>`, bez automatycznego `M500`) oraz wbudowany modal podglądu i fizycznego zapisu pliku `.gcode` na dysk.
+* **Kryterium ukończenia (DoD — spełnione):** Przesłany przez Wi-Fi BFT model wyświetla pełną miniaturę `230×180` JPEG wraz z metadanymi na LCD Ender 3 V2; pipeline generuje poprawny blok startowy bez duplikacji; `11/11` testów w `test/test_plugin_stage6.py` przechodzi poprawnie.
 
 ## **5\. Docelowy Kontrakt HTTP REST API (Port 80\)**
 
@@ -157,6 +157,7 @@ Wszystkie komponenty — natywny mechanizm Print/Upload w OrcaSlicer, nowy plugi
 | **/api/bridge/sd/print** | **POST** | **Etap 5** | Uruchomienie wydruku wskazanego pliku z karty SD drukarki (M23 \<nazwa\> \+ M24). |
 | **/api/bridge/sd/cancel** | **POST** | **Etap 5** | Bezpieczne anulowanie druku z karty SD zalecaną przez MRiscoC komendą M524. |
 | **/api/files/local/\<nazwa\>** | **DELETE** | **Etap 5** | Usunięcie wskazanego pliku z karty SD drukarki komendą M30 \<nazwa\>. |
+| **/api/bridge/bft** | **POST** | **Etap 6** | Włączenie/wyłączenie binarnego transferu SD `M28 B1` (`{"enabled": true/false}`). |
 
 ## **6\. Bezpieczeństwo Operacyjne, Ryzyka i Backlog Przyszłych Prac**
 

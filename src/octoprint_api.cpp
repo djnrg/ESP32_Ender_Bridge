@@ -239,6 +239,14 @@ const char* spoolSourceName(BridgeSpoolSource src) {
     }
 }
 
+const char* transferModeName(BridgeTransferMode mode) {
+    switch (mode) {
+        case BridgeTransferMode::BFT:   return "bft";
+        case BridgeTransferMode::ASCII: return "ascii";
+        default:                        return "none";
+    }
+}
+
 void sendExecEnqueueError(AsyncWebServerRequest* request, ExecEnqueueStatus st) {
     switch (st) {
         case ExecEnqueueStatus::BUSY_SD_TRANSFER:
@@ -465,9 +473,10 @@ async function refresh(){
     document.getElementById('bedTgt').innerHTML='Cel: '+d.bedTarget.toFixed(0)+' &deg;C';
     const fsMb=(d.fsFree/1048576).toFixed(2)+'/'+(d.fsTotal/1048576).toFixed(2)+' MB';
     const rssi=(d.wifiRssi!==undefined && d.wifiRssi!==0)?(d.wifiRssi+' dBm'):'--';
-    const srcTag=(d.lastSpoolSource&&d.lastSpoolSource!=='none')?(' ['+d.lastSpoolSource+']'):'';
+    const srcTag=(d.lastSpoolSource&&d.lastSpoolSource!=='none')?(' ['+d.lastSpoolSource+((d.lastTransferMode&&d.lastTransferMode!=='none')?('/'+d.lastTransferMode.toUpperCase()):'')+']'):'';
+    const bftState=d.bftDetected?(d.bftSupported?(d.bftEnabled?'BFT':'ASCII'):'brak BFT'):'?';
     const xfer=(d.lastTransferBytes>0)?(' | SD: '+(d.lastTransferKbps||0).toFixed(1)+' KB/s'+srcTag):'';
-    document.getElementById('sysInfo').textContent='FW: '+(d.fwVersion||'-')+' | Wi-Fi: '+rssi+' | Resend: '+(d.resendTotal||0)+xfer+' | LittleFS: '+fsMb;
+    document.getElementById('sysInfo').textContent='FW: '+(d.fwVersion||'-')+' | Wi-Fi: '+rssi+' | '+bftState+' | Resend: '+(d.resendTotal||0)+xfer+' | LittleFS: '+fsMb;
     const p=document.getElementById('sdProg');
     const st=document.getElementById('sdText');
     if(d.sdTotal>0 && d.sdBusy){
@@ -561,6 +570,12 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         doc["sdTotal"] = g_bridge->getUploadTotalBytes();
         doc["spoolSource"] = spoolSourceName(g_bridge->getActiveSpoolSource());
         doc["lastSpoolSource"] = spoolSourceName(tel.lastSpoolSource);
+        doc["transferMode"] = transferModeName(g_bridge->getActiveTransferMode());
+        doc["lastTransferMode"] = transferModeName(tel.lastTransferMode);
+        doc["bftDetected"] = tel.bftDetected;
+        doc["bftSupported"] = tel.bftSupported;
+        doc["bftEnabled"] = tel.bftEnabled;
+        doc["amlSupported"] = tel.amlSupported;
         doc["sdFilesCount"] = sdMeta.count;
         doc["lastError"] = g_bridge->getLastError();
         doc["hotendActual"] = t.hotendActual;
@@ -991,6 +1006,42 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
                  static_cast<unsigned long>(execId));
         request->send(202, "application/json", respBuf);
     });
+
+    // 5d-b. POST /api/bridge/bft - wlaczenie/wylaczenie binarnego protokolu M28 B1
+    g_server->on(
+        "/api/bridge/bft",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            if (checkOtaInProgress() || g_bridge->isBusyWithSdTransfer()) {
+                request->send(409, "application/json", "{\"error\":\"Trwa transfer na karte SD lub aktualizacja OTA\"}");
+                return;
+            }
+            JsonDocument doc;
+            if (!parseAccumulatedJsonBody(request, doc)) {
+                return;
+            }
+            if (!doc["enabled"].is<bool>()) {
+                request->send(400, "application/json", "{\"error\":\"Wymagane pole bool enabled\"}");
+                return;
+            }
+            bool enabled = doc["enabled"].as<bool>();
+            if (!g_bridge->setBftEnabled(enabled)) {
+                request->send(409, "application/json", "{\"error\":\"Trwa transfer na karte SD\"}");
+                return;
+            }
+            BridgeTelemetry tel = g_bridge->getTelemetry();
+            JsonDocument respDoc;
+            respDoc["ok"] = true;
+            respDoc["bftEnabled"] = tel.bftEnabled;
+            respDoc["bftSupported"] = tel.bftSupported;
+            respDoc["bftDetected"] = tel.bftDetected;
+            respDoc["amlSupported"] = tel.amlSupported;
+            String out;
+            serializeJson(respDoc, out);
+            request->send(200, "application/json", out);
+        },
+        nullptr,
+        accumulateJsonBody);
 
     // 5e. DELETE /api/files/local/<nazwa> (oraz /api/files/sdcard/<nazwa>) - usuwanie pliku M30
     g_server->on(AsyncURIMatcher::dir("/api/files/local"), HTTP_DELETE, [](AsyncWebServerRequest* request) {

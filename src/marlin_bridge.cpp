@@ -20,13 +20,35 @@ constexpr size_t SD_TX_BATCH_MAX = 64;          // Max 64B na pojedynczy USB sen
 constexpr size_t SD_HISTORY_SLOTS = 32;
 constexpr uint32_t SD_LIST_TIMEOUT_MS = 30000;  // 30 s max na pelne M20 L z podkatalogami
 
+constexpr uint8_t BFT_PROTO_CONTROL = 0;
+constexpr uint8_t BFT_PROTO_FILE_TRANSFER = 1;
+constexpr uint8_t BFT_CTRL_SYNC = 1;
+constexpr uint8_t BFT_CTRL_CLOSE = 2;
+constexpr uint8_t BFT_FT_QUERY = 0;
+constexpr uint8_t BFT_FT_OPEN = 1;
+constexpr uint8_t BFT_FT_CLOSE = 2;
+constexpr uint8_t BFT_FT_WRITE = 3;
+constexpr uint8_t BFT_FT_ABORT = 4;
+
 enum class ActiveCmdKind : uint8_t {
     NONE = 0,
     SYNC_RESET = 1,
     TEMP_POLL = 2,
     MANUAL_CMD = 3,
     EXEC_CMD = 4,
-    SD_LIST = 5
+    SD_LIST = 5,
+    CAPS_PROBE = 6
+};
+
+enum class BftPhase : uint8_t {
+    NONE = 0,
+    WAIT_M28_B1_OK = 1,
+    WAIT_SYNC_SS = 2,
+    WAIT_ABORT_BEFORE_OPEN = 3,
+    WAIT_OPEN_ACK = 4,
+    STREAM_WRITE = 5,
+    WAIT_FILE_CLOSE_ACK = 6,
+    WAIT_CTRL_CLOSE_ACK = 7
 };
 
 enum class ExecPostAction : uint8_t {
@@ -42,8 +64,33 @@ struct QueuedCmd {
     uint32_t execId = 0; // 0 = komenda bez transakcji lub wew. komenda mostka
     uint32_t customTimeoutMs = 0;
     bool isSdList = false;
+    bool isCapsProbe = false;
     ExecPostAction postAction = ExecPostAction::NONE;
     char targetShortPath[128] = {0};
+};
+
+struct SentBftPacket {
+    uint8_t seq = 0;
+    uint16_t packetLen = 0;
+    uint16_t payloadLen = 0;
+    uint8_t packet[128] = {0};
+};
+
+struct BftRxEvents {
+    bool sawSwitchToBinary = false;
+    bool sawAsciiOk = false;
+    bool sawSs = false;
+    uint8_t ssSync = 0;
+    uint16_t ssBufSize = 96;
+    bool sawPftSuccess = false;
+    bool sawPftBusy = false;
+    bool sawPftFail = false;
+    bool hasResend = false;
+    uint8_t resendSeq = 0;
+    bool hasFatal = false;
+    bool sawError = false;
+    uint8_t okSeqs[16] = {0};
+    uint8_t okSeqCount = 0;
 };
 
 struct ExecSlot {
@@ -148,6 +195,37 @@ public:
         return false;
     }
 
+    size_t readBytes(uint8_t* dst, size_t maxLen) {
+        if (dst == nullptr || maxLen == 0 || pos_ >= totalLen_) {
+            return 0;
+        }
+        size_t avail = totalLen_ - pos_;
+        size_t toRead = (maxLen < avail) ? maxLen : avail;
+        if (mode_ == BridgeSpoolSource::PSRAM) {
+            memcpy(dst, psramPtr_ + pos_, toRead);
+            pos_ += toRead;
+            return toRead;
+        }
+        if (mode_ == BridgeSpoolSource::LITTLEFS) {
+            size_t copied = 0;
+            while (copied < toRead) {
+                if (pos_ < winStart_ || pos_ >= (winStart_ + winLen_)) {
+                    if (!refillWindow(pos_)) {
+                        break;
+                    }
+                }
+                size_t inWin = (winStart_ + winLen_) - pos_;
+                size_t rem = toRead - copied;
+                size_t n = (rem < inWin) ? rem : inWin;
+                memcpy(dst + copied, ioBuf_ + (pos_ - winStart_), n);
+                pos_ += n;
+                copied += n;
+            }
+            return copied;
+        }
+        return 0;
+    }
+
 private:
     bool refillWindow(size_t targetPos) {
         if (!file_ || ioBuf_ == nullptr || ioBufCap_ == 0 || targetPos >= totalLen_) {
@@ -248,6 +326,10 @@ struct MarlinState {
     bool sdStagingNoMedia = false;
     bool sdStagingTruncated = false;
 
+    // Auto-detekcja mozliwosci M115 (BFT M28 B1 / PROUI_AML)
+    bool capsProbed = false;
+    bool capsProbeQueued = false;
+
     // Hybrydowy bufor G-code: PSRAM (<= 6 MB) lub LittleFS (/spool.gcode, > 6 MB)
     uint8_t* psramBuf = nullptr;
     size_t psramCapacity = 0;
@@ -282,6 +364,34 @@ struct MarlinState {
     uint32_t sdResendWaitUntilMs = 0; // Chwila na oproznienie bufora RX Marlina po Resend
     uint32_t sdTransferStartMs = 0;
     uint32_t sdTransferResends = 0;
+
+    // Stan transferu binarnego BFT (M28 B1)
+    std::atomic<BridgeTransferMode> activeTransferMode{BridgeTransferMode::NONE};
+    bool bftActive = false;
+    bool bftInBinaryMode = false;
+    bool bftFileOpen = false;
+    BftPhase bftPhase = BftPhase::NONE;
+    bool bftSawSwitch = false;
+    bool bftSawCmdOk = false;
+    uint8_t bftSyncRetries = 0;
+    uint8_t bftSeq = 0;
+    uint8_t bftAckedSeq = 0;
+    uint8_t bftOpenSeq = 0;
+    uint8_t bftCloseSeq = 0;
+    uint8_t bftCtrlCloseSeq = 0;
+    bool bftGotPhaseOk = false;
+    bool bftGotPhasePft = false;
+    uint8_t bftInFlight = 0;
+    uint16_t bftMarlinBufSize = 96;
+    uint16_t bftMaxPayload = BridgeConfig::BFT_CHUNK_MAX_BYTES;
+    uint8_t bftResendCount = 0;
+    uint8_t bftStallProbes = 0;
+    bool bftReplayActive = false;
+    uint8_t bftReplaySeq = 0;
+    uint8_t bftReplayUntilSeq = 0;
+    uint32_t bftResendWaitUntilMs = 0;
+    SentBftPacket bftHistory[BridgeConfig::BFT_HISTORY_SLOTS];
+
     BridgeTelemetry telemetry;
     String lastError;
 };
@@ -474,6 +584,7 @@ void failAllPendingExecLocked(const char* reason, uint32_t now) {
     g_marlin.cmdCount = 0;
     g_marlin.sdListQueued = false;
     g_marlin.sdListRefreshing = false;
+    g_marlin.capsProbeQueued = false;
 }
 
 bool equalsIgnoreCaseAscii(const char* a, const char* b) {
@@ -695,6 +806,7 @@ void cleanupSpoolStorage() {
     g_marlin.gcodeSource.close();
     g_marlin.streamProgressBytes.store(0, std::memory_order_relaxed);
     g_marlin.activeSpoolSource = BridgeSpoolSource::NONE;
+    g_marlin.activeTransferMode.store(BridgeTransferMode::NONE, std::memory_order_relaxed);
     if (g_marlin.littleFsReady && LittleFS.exists(BridgeConfig::LITTLEFS_SPOOL_PATH)) {
         if (LittleFS.remove(BridgeConfig::LITTLEFS_SPOOL_PATH)) {
             Serial.println("[FS] Usunieto plik tymczasowy /spool.gcode");
@@ -821,20 +933,62 @@ void recordCompletedSdTransfer(uint32_t now) {
     }
     float kbps = (static_cast<float>(g_marlin.uploadLen) / 1024.0f) /
                  (static_cast<float>(elapsedMs) / 1000.0f);
+    BridgeTransferMode mode = g_marlin.activeTransferMode.load(std::memory_order_relaxed);
 
     if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
         g_marlin.telemetry.lastTransferBytes = static_cast<uint32_t>(g_marlin.uploadLen);
         g_marlin.telemetry.lastTransferMs = elapsedMs;
         g_marlin.telemetry.lastTransferKbps = kbps;
         g_marlin.telemetry.lastResendCount = g_marlin.sdTransferResends;
+        g_marlin.telemetry.lastTransferMode = mode;
         xSemaphoreGive(g_marlin.mutex);
     }
 
-    Serial.printf("[SD] Zapis zakonczony: %u B w %lu ms (%.2f KB/s, Resend=%lu)\n",
+    const char* modeLabel = (mode == BridgeTransferMode::BFT) ? "BFT" : "ASCII";
+    Serial.printf("[SD] Zapis zakonczony (%s): %u B w %lu ms (%.2f KB/s, Resend=%lu)\n",
+                  modeLabel,
                   static_cast<unsigned int>(g_marlin.uploadLen),
                   static_cast<unsigned long>(elapsedMs),
                   kbps,
                   static_cast<unsigned long>(g_marlin.sdTransferResends));
+}
+
+void parseCapabilityLine(const char* line) {
+    if (line == nullptr || strncmp(line, "Cap:", 4) != 0) {
+        return;
+    }
+    if (strncmp(line, "Cap:BINARY_FILE_TRANSFER:", 25) == 0) {
+        bool supported = (line[25] == '1');
+        if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            g_marlin.telemetry.bftDetected = true;
+            g_marlin.telemetry.bftSupported = supported;
+            xSemaphoreGive(g_marlin.mutex);
+        }
+    } else if (strncmp(line, "Cap:PROUI_AML:", 14) == 0) {
+        bool supported = (line[14] == '1');
+        if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            g_marlin.telemetry.amlSupported = supported;
+            xSemaphoreGive(g_marlin.mutex);
+        }
+    }
+}
+
+void enqueueInternalCapsProbe() {
+    if (g_marlin.mutex == nullptr) {
+        return;
+    }
+    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        if (!g_marlin.capsProbed && !g_marlin.capsProbeQueued && g_marlin.cmdCount < CMD_QUEUE_MAX) {
+            size_t tail = (g_marlin.cmdHead + g_marlin.cmdCount) % CMD_QUEUE_MAX;
+            QueuedCmd& q = g_marlin.cmdQueue[tail];
+            q = QueuedCmd{};
+            strncpy(q.text, "M115", sizeof(q.text) - 1);
+            q.isCapsProbe = true;
+            g_marlin.cmdCount++;
+            g_marlin.capsProbeQueued = true;
+        }
+        xSemaphoreGive(g_marlin.mutex);
+    }
 }
 
 void parseTemperatureLine(const String& line) {
@@ -953,15 +1107,122 @@ const SentSdLine* findSdHistory(uint32_t lineNum) {
     return nullptr;
 }
 
-void abortSdTransferCleanly() {
-    if (g_marlin.sdOpenedFile && g_marlin.usb != nullptr && g_marlin.usb->isConnected()) {
-        char buf[48];
-        size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber++, "M29", buf, sizeof(buf));
-        if (len > 0) {
-            g_marlin.usb->sendRaw(buf, len);
-            Serial.printf("[SD] Awaryjne zamkniecie: %.*s", static_cast<int>(len), buf);
+uint16_t bftFletcherUpdate(uint16_t cs, uint8_t value) {
+    uint16_t low = ((cs & 0xFFU) + value) % 255U;
+    uint16_t high = (((cs >> 8) & 0xFFU) + low) % 255U;
+    return static_cast<uint16_t>((high << 8) | low);
+}
+
+size_t buildBftPacket(uint8_t seq,
+                      uint8_t proto,
+                      uint8_t type,
+                      const uint8_t* payload,
+                      uint16_t payloadLen,
+                      uint8_t* outBuf,
+                      size_t outCap) {
+    size_t totalLen = (payloadLen == 0) ? 8U : (10U + static_cast<size_t>(payloadLen));
+    if (outBuf == nullptr || totalLen > outCap) {
+        return 0;
+    }
+    outBuf[0] = static_cast<uint8_t>(BridgeConfig::BFT_HEADER_TOKEN & 0xFFU);
+    outBuf[1] = static_cast<uint8_t>((BridgeConfig::BFT_HEADER_TOKEN >> 8) & 0xFFU);
+    outBuf[2] = seq;
+    outBuf[3] = static_cast<uint8_t>(((proto & 0x0FU) << 4) | (type & 0x0FU));
+    outBuf[4] = static_cast<uint8_t>(payloadLen & 0xFFU);
+    outBuf[5] = static_cast<uint8_t>((payloadLen >> 8) & 0xFFU);
+
+    uint16_t cs = 0;
+    for (size_t i = 2; i < 6; ++i) {
+        cs = bftFletcherUpdate(cs, outBuf[i]);
+    }
+    outBuf[6] = static_cast<uint8_t>(cs & 0xFFU);
+    outBuf[7] = static_cast<uint8_t>((cs >> 8) & 0xFFU);
+
+    if (payloadLen == 0) {
+        return 8U;
+    }
+
+    // Marlin binary_stream.h wlacza rowniez 2 bajty header.checksum do sumy koncowej
+    cs = bftFletcherUpdate(cs, outBuf[6]);
+    cs = bftFletcherUpdate(cs, outBuf[7]);
+    if (payload != nullptr) {
+        memcpy(outBuf + 8, payload, payloadLen);
+        for (uint16_t i = 0; i < payloadLen; ++i) {
+            cs = bftFletcherUpdate(cs, payload[i]);
         }
     }
+    outBuf[8 + payloadLen] = static_cast<uint8_t>(cs & 0xFFU);
+    outBuf[9 + payloadLen] = static_cast<uint8_t>((cs >> 8) & 0xFFU);
+    return totalLen;
+}
+
+bool sendBftPacket(uint8_t seq,
+                   uint8_t proto,
+                   uint8_t type,
+                   const uint8_t* payload,
+                   uint16_t payloadLen,
+                   bool recordHistory) {
+    if (g_marlin.usb == nullptr) {
+        return false;
+    }
+    uint8_t pkt[128];
+    size_t len = buildBftPacket(seq, proto, type, payload, payloadLen, pkt, sizeof(pkt));
+    if (len == 0) {
+        return false;
+    }
+    if (recordHistory) {
+        SentBftPacket& slot = g_marlin.bftHistory[seq % BridgeConfig::BFT_HISTORY_SLOTS];
+        slot.seq = seq;
+        slot.packetLen = static_cast<uint16_t>(len);
+        slot.payloadLen = payloadLen;
+        memcpy(slot.packet, pkt, len);
+    }
+    return g_marlin.usb->sendRaw(reinterpret_cast<const char*>(pkt), len);
+}
+
+const SentBftPacket* findBftHistory(uint8_t seq) {
+    const SentBftPacket& slot = g_marlin.bftHistory[seq % BridgeConfig::BFT_HISTORY_SLOTS];
+    if (slot.seq == seq && slot.packetLen > 0) {
+        return &slot;
+    }
+    return nullptr;
+}
+
+void resetBftRuntimeState() {
+    g_marlin.bftActive = false;
+    g_marlin.bftInBinaryMode = false;
+    g_marlin.bftFileOpen = false;
+    g_marlin.bftPhase = BftPhase::NONE;
+    g_marlin.bftSawSwitch = false;
+    g_marlin.bftSawCmdOk = false;
+    g_marlin.bftSyncRetries = 0;
+    g_marlin.bftInFlight = 0;
+    g_marlin.bftResendCount = 0;
+    g_marlin.bftStallProbes = 0;
+    g_marlin.bftReplayActive = false;
+    g_marlin.bftGotPhaseOk = false;
+    g_marlin.bftGotPhasePft = false;
+    memset(g_marlin.bftHistory, 0, sizeof(g_marlin.bftHistory));
+}
+
+void abortSdTransferCleanly() {
+    if (g_marlin.usb != nullptr && g_marlin.usb->isConnected()) {
+        if (g_marlin.bftActive && g_marlin.bftInBinaryMode) {
+            if (g_marlin.bftFileOpen) {
+                sendBftPacket(g_marlin.bftSeq++, BFT_PROTO_FILE_TRANSFER, BFT_FT_ABORT, nullptr, 0, false);
+            }
+            sendBftPacket(g_marlin.bftSeq++, BFT_PROTO_CONTROL, BFT_CTRL_CLOSE, nullptr, 0, false);
+            Serial.println("[SD] Awaryjne zamkniecie sesji BFT (ABORT + CTRL CLOSE)");
+        } else if (g_marlin.sdOpenedFile) {
+            char buf[48];
+            size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber++, "M29", buf, sizeof(buf));
+            if (len > 0) {
+                g_marlin.usb->sendRaw(buf, len);
+                Serial.printf("[SD] Awaryjne zamkniecie: %.*s", static_cast<int>(len), buf);
+            }
+        }
+    }
+    resetBftRuntimeState();
     cleanupSpoolStorage();
     g_marlin.sdOpenedFile = false;
     g_marlin.uploadState = BridgeUploadState::IDLE;
@@ -1081,14 +1342,456 @@ bool processSdResendReplay(uint32_t now) {
     return true;
 }
 
+void processSdBftTransfer(uint32_t now, const BftRxEvents& ev) {
+    if (ev.hasFatal && g_marlin.bftPhase >= BftPhase::WAIT_SYNC_SS) {
+        g_marlin.lastError = "Krytyczny blad BFT (fe) z Marlina";
+        Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+        abortSdTransferCleanly();
+        return;
+    }
+
+    switch (g_marlin.bftPhase) {
+        case BftPhase::NONE: {
+            if (ev.sawAsciiOk) {
+                g_marlin.sdInFlight = 0;
+                g_marlin.sdInFlightBytes = 0;
+            }
+            if (g_marlin.sdInFlight > 0) {
+                if (now - g_marlin.sdLastActivityMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS) {
+                    g_marlin.lastError = "Timeout M110 N0 przed BFT";
+                    abortSdTransferCleanly();
+                }
+                return;
+            }
+            char buf[64];
+            size_t len = formatMarlinLineBuf(g_marlin.sdLineNumber, "M28 B1", buf, sizeof(buf));
+            if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
+                Serial.printf("[SD] BFT start: %.*s", static_cast<int>(len), buf);
+                pushConsole(ConsoleDir::TX, "M28 B1", now);
+                g_marlin.sdLineNumber++;
+                g_marlin.sdInFlight = 1;
+                g_marlin.sdInFlightBytes = static_cast<uint16_t>(len);
+                g_marlin.bftSawSwitch = false;
+                g_marlin.bftSawCmdOk = false;
+                g_marlin.bftPhase = BftPhase::WAIT_M28_B1_OK;
+                g_marlin.sdLastActivityMs = now;
+            }
+            return;
+        }
+
+        case BftPhase::WAIT_M28_B1_OK: {
+            if (ev.sawSwitchToBinary) {
+                g_marlin.bftSawSwitch = true;
+            }
+            if (ev.sawAsciiOk) {
+                g_marlin.bftSawCmdOk = true;
+                g_marlin.sdInFlight = 0;
+                g_marlin.sdInFlightBytes = 0;
+            }
+            if (ev.sawError || (g_marlin.bftSawCmdOk && !g_marlin.bftSawSwitch)) {
+                Serial.println("[SD] M28 B1 nie wlaczyl protokolu binarnego -> fallback ASCII M28");
+                resetBftRuntimeState();
+                g_marlin.activeTransferMode.store(BridgeTransferMode::ASCII, std::memory_order_relaxed);
+                g_marlin.sdOpenedFile = false;
+                g_marlin.sdInFlight = 0;
+                g_marlin.sdInFlightBytes = 0;
+                return;
+            }
+            if (g_marlin.bftSawSwitch && g_marlin.bftSawCmdOk) {
+                g_marlin.bftInBinaryMode = true;
+                g_marlin.bftSyncRetries = 0;
+                if (sendBftPacket(0, BFT_PROTO_CONTROL, BFT_CTRL_SYNC, nullptr, 0, false)) {
+                    g_marlin.bftPhase = BftPhase::WAIT_SYNC_SS;
+                    g_marlin.sdLastActivityMs = now;
+                } else {
+                    g_marlin.lastError = "Blad wysylki BFT SYNC po USB";
+                    abortSdTransferCleanly();
+                }
+                return;
+            }
+            if (now - g_marlin.sdLastActivityMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS) {
+                g_marlin.lastError = "Timeout odpowiedzi na M28 B1";
+                abortSdTransferCleanly();
+            }
+            return;
+        }
+
+        case BftPhase::WAIT_SYNC_SS: {
+            if (!ev.sawSs) {
+                if (now - g_marlin.sdLastActivityMs >= 2000) {
+                    if (g_marlin.bftSyncRetries < 2) {
+                        g_marlin.bftSyncRetries++;
+                        sendBftPacket(0, BFT_PROTO_CONTROL, BFT_CTRL_SYNC, nullptr, 0, false);
+                        g_marlin.sdLastActivityMs = now;
+                    } else {
+                        g_marlin.lastError = "Brak odpowiedzi SYNC (ss) w trybie BFT";
+                        abortSdTransferCleanly();
+                    }
+                }
+                return;
+            }
+
+            g_marlin.bftSeq = ev.ssSync;
+            g_marlin.bftMarlinBufSize = (ev.ssBufSize >= 32 && ev.ssBufSize <= 240) ? ev.ssBufSize : 96;
+            uint16_t cap = static_cast<uint16_t>(BridgeConfig::BFT_CHUNK_MAX_BYTES);
+            g_marlin.bftMaxPayload = (g_marlin.bftMarlinBufSize < cap) ? g_marlin.bftMarlinBufSize : cap;
+
+            uint8_t openPayload[120] = {0};
+            openPayload[0] = 0x00; // dummy_transfer = 0
+            openPayload[1] = 0x00; // compression = 0 (surowe bajty bez heatshrink)
+            const char* fname = g_marlin.targetFilename.c_str();
+            size_t fnameLen = strlen(fname);
+            size_t maxFname = (g_marlin.bftMarlinBufSize > 3) ? static_cast<size_t>(g_marlin.bftMarlinBufSize - 3) : 12;
+            if (maxFname > sizeof(openPayload) - 3) {
+                maxFname = sizeof(openPayload) - 3;
+            }
+            if (fnameLen > maxFname) {
+                fnameLen = maxFname;
+            }
+            memcpy(openPayload + 2, fname, fnameLen);
+            openPayload[2 + fnameLen] = '\0';
+            uint16_t openLen = static_cast<uint16_t>(3 + fnameLen);
+
+            g_marlin.bftOpenSeq = g_marlin.bftSeq;
+            g_marlin.bftGotPhaseOk = false;
+            g_marlin.bftGotPhasePft = false;
+            if (sendBftPacket(g_marlin.bftSeq, BFT_PROTO_FILE_TRANSFER, BFT_FT_OPEN, openPayload, openLen, true)) {
+                g_marlin.bftSeq++;
+                g_marlin.bftPhase = BftPhase::WAIT_OPEN_ACK;
+                g_marlin.sdLastActivityMs = now;
+            } else {
+                g_marlin.lastError = "Blad wysylki BFT OPEN po USB";
+                abortSdTransferCleanly();
+            }
+            return;
+        }
+
+        case BftPhase::WAIT_ABORT_BEFORE_OPEN: {
+            for (uint8_t i = 0; i < ev.okSeqCount; ++i) {
+                if (ev.okSeqs[i] == g_marlin.bftOpenSeq) {
+                    g_marlin.bftGotPhaseOk = true;
+                }
+            }
+            if (ev.sawPftSuccess) {
+                g_marlin.bftGotPhasePft = true;
+            }
+            if ((g_marlin.bftGotPhaseOk && g_marlin.bftGotPhasePft) ||
+                (now - g_marlin.sdLastActivityMs >= 1500)) {
+                uint8_t openPayload[120] = {0};
+                openPayload[0] = 0x00;
+                openPayload[1] = 0x00;
+                const char* fname = g_marlin.targetFilename.c_str();
+                size_t fnameLen = strlen(fname);
+                size_t maxFname = (g_marlin.bftMarlinBufSize > 3) ? static_cast<size_t>(g_marlin.bftMarlinBufSize - 3) : 12;
+                if (maxFname > sizeof(openPayload) - 3) maxFname = sizeof(openPayload) - 3;
+                if (fnameLen > maxFname) fnameLen = maxFname;
+                memcpy(openPayload + 2, fname, fnameLen);
+                openPayload[2 + fnameLen] = '\0';
+                g_marlin.bftOpenSeq = g_marlin.bftSeq;
+                g_marlin.bftGotPhaseOk = false;
+                g_marlin.bftGotPhasePft = false;
+                if (sendBftPacket(g_marlin.bftSeq, BFT_PROTO_FILE_TRANSFER, BFT_FT_OPEN,
+                                  openPayload, static_cast<uint16_t>(3 + fnameLen), true)) {
+                    g_marlin.bftSeq++;
+                    g_marlin.bftPhase = BftPhase::WAIT_OPEN_ACK;
+                    g_marlin.sdLastActivityMs = now;
+                } else {
+                    g_marlin.lastError = "Blad ponownego BFT OPEN po ABORT";
+                    abortSdTransferCleanly();
+                }
+            }
+            return;
+        }
+
+        case BftPhase::WAIT_OPEN_ACK: {
+            if (ev.sawPftFail || ev.sawError) {
+                g_marlin.lastError = "Blad otwarcia pliku na karcie SD (BFT PFT:fail)";
+                Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+                abortSdTransferCleanly();
+                return;
+            }
+            if (ev.sawPftBusy) {
+                g_marlin.bftOpenSeq = g_marlin.bftSeq;
+                g_marlin.bftGotPhaseOk = false;
+                g_marlin.bftGotPhasePft = false;
+                sendBftPacket(g_marlin.bftSeq++, BFT_PROTO_FILE_TRANSFER, BFT_FT_ABORT, nullptr, 0, true);
+                g_marlin.bftPhase = BftPhase::WAIT_ABORT_BEFORE_OPEN;
+                g_marlin.sdLastActivityMs = now;
+                return;
+            }
+            if (ev.hasResend) {
+                const SentBftPacket* pkt = findBftHistory(ev.resendSeq);
+                if (pkt != nullptr) {
+                    delay(10);
+                    g_marlin.usb->sendRaw(reinterpret_cast<const char*>(pkt->packet), pkt->packetLen);
+                    g_marlin.sdLastActivityMs = now;
+                }
+                return;
+            }
+            for (uint8_t i = 0; i < ev.okSeqCount; ++i) {
+                if (ev.okSeqs[i] == g_marlin.bftOpenSeq) {
+                    g_marlin.bftGotPhaseOk = true;
+                }
+            }
+            if (ev.sawPftSuccess) {
+                g_marlin.bftGotPhasePft = true;
+            }
+            if (!(g_marlin.bftGotPhaseOk && g_marlin.bftGotPhasePft)) {
+                if (now - g_marlin.sdLastActivityMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS) {
+                    g_marlin.lastError = "Timeout otwarcia pliku BFT (OPEN)";
+                    abortSdTransferCleanly();
+                }
+                return;
+            }
+
+            g_marlin.bftFileOpen = true;
+            g_marlin.bftInFlight = 0;
+            g_marlin.bftAckedSeq = g_marlin.bftSeq;
+            g_marlin.bftReplayActive = false;
+            g_marlin.bftResendCount = 0;
+            g_marlin.bftStallProbes = 0;
+            g_marlin.bftPhase = BftPhase::STREAM_WRITE;
+            g_marlin.sdLastActivityMs = now;
+            Serial.printf("[SD] BFT otwarty: %s (sync=%u, marlinBuf=%uB, chunk=%uB, okno=%u)\n",
+                          g_marlin.targetFilename.c_str(),
+                          static_cast<unsigned int>(g_marlin.bftSeq),
+                          static_cast<unsigned int>(g_marlin.bftMarlinBufSize),
+                          static_cast<unsigned int>(g_marlin.bftMaxPayload),
+                          static_cast<unsigned int>(BridgeConfig::BFT_MAX_IN_FLIGHT));
+            break;
+        }
+
+        case BftPhase::STREAM_WRITE:
+            break;
+
+        case BftPhase::WAIT_FILE_CLOSE_ACK: {
+            if (ev.sawPftFail || ev.sawError) {
+                g_marlin.lastError = "Blad zamkniecia pliku BFT (PFT:ioerror)";
+                abortSdTransferCleanly();
+                return;
+            }
+            if (ev.hasResend) {
+                const SentBftPacket* pkt = findBftHistory(ev.resendSeq);
+                if (pkt != nullptr) {
+                    delay(10);
+                    g_marlin.usb->sendRaw(reinterpret_cast<const char*>(pkt->packet), pkt->packetLen);
+                    g_marlin.sdLastActivityMs = now;
+                }
+                return;
+            }
+            for (uint8_t i = 0; i < ev.okSeqCount; ++i) {
+                if (ev.okSeqs[i] == g_marlin.bftCloseSeq) {
+                    g_marlin.bftGotPhaseOk = true;
+                }
+            }
+            if (ev.sawPftSuccess) {
+                g_marlin.bftGotPhasePft = true;
+            }
+            if (g_marlin.bftGotPhaseOk && g_marlin.bftGotPhasePft) {
+                g_marlin.bftFileOpen = false;
+                g_marlin.bftCtrlCloseSeq = g_marlin.bftSeq;
+                g_marlin.bftGotPhaseOk = false;
+                if (sendBftPacket(g_marlin.bftSeq, BFT_PROTO_CONTROL, BFT_CTRL_CLOSE, nullptr, 0, true)) {
+                    g_marlin.bftSeq++;
+                    g_marlin.bftPhase = BftPhase::WAIT_CTRL_CLOSE_ACK;
+                    g_marlin.sdLastActivityMs = now;
+                } else {
+                    g_marlin.lastError = "Blad wysylki BFT CTRL CLOSE";
+                    abortSdTransferCleanly();
+                }
+                return;
+            }
+            if (now - g_marlin.sdLastActivityMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS) {
+                g_marlin.lastError = "Timeout zamkniecia pliku BFT (CLOSE)";
+                abortSdTransferCleanly();
+            }
+            return;
+        }
+
+        case BftPhase::WAIT_CTRL_CLOSE_ACK: {
+            if (ev.hasResend) {
+                const SentBftPacket* pkt = findBftHistory(ev.resendSeq);
+                if (pkt != nullptr) {
+                    delay(10);
+                    g_marlin.usb->sendRaw(reinterpret_cast<const char*>(pkt->packet), pkt->packetLen);
+                    g_marlin.sdLastActivityMs = now;
+                }
+                return;
+            }
+            for (uint8_t i = 0; i < ev.okSeqCount; ++i) {
+                if (ev.okSeqs[i] == g_marlin.bftCtrlCloseSeq) {
+                    g_marlin.bftGotPhaseOk = true;
+                }
+            }
+            if (g_marlin.bftGotPhaseOk) {
+                g_marlin.bftInBinaryMode = false;
+                g_marlin.bftActive = false;
+                g_marlin.bftPhase = BftPhase::NONE;
+                g_marlin.sdInFlight = 0;
+                g_marlin.sdInFlightBytes = 0;
+                g_marlin.sdOpenedFile = false;
+                g_marlin.uploadState = g_marlin.startPrintAfter
+                                           ? BridgeUploadState::STARTING_PRINT
+                                           : BridgeUploadState::SD_REFRESHING;
+                return;
+            }
+            if (now - g_marlin.sdLastActivityMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS) {
+                g_marlin.lastError = "Timeout wyjscia z trybu BFT (CTRL CLOSE)";
+                abortSdTransferCleanly();
+            }
+            return;
+        }
+    }
+
+    // Faza STREAM_WRITE
+    if (ev.sawPftFail || ev.sawError) {
+        g_marlin.lastError = "Blad zapisu danych BFT na karte SD";
+        Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+        abortSdTransferCleanly();
+        return;
+    }
+
+    if (ev.hasResend) {
+        bool fromProbeAhead = (ev.resendSeq == g_marlin.bftSeq && g_marlin.bftStallProbes > 0);
+        if (!fromProbeAhead) {
+            g_marlin.bftResendCount++;
+            if (g_marlin.bftResendCount > 12) {
+                g_marlin.lastError = "Zbyt wiele bledow rs podczas zapisu BFT";
+                Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+                abortSdTransferCleanly();
+                return;
+            }
+        }
+        g_marlin.sdLastActivityMs = now;
+        g_marlin.bftStallProbes = 0;
+        if (ev.resendSeq == g_marlin.bftSeq) {
+            g_marlin.bftInFlight = 0;
+            g_marlin.bftAckedSeq = ev.resendSeq;
+            g_marlin.bftReplayActive = false;
+        } else {
+            g_marlin.bftInFlight = 0;
+            g_marlin.bftAckedSeq = ev.resendSeq;
+            g_marlin.bftReplaySeq = ev.resendSeq;
+            g_marlin.bftReplayUntilSeq = g_marlin.bftSeq;
+            g_marlin.bftReplayActive = (g_marlin.bftReplaySeq != g_marlin.bftReplayUntilSeq);
+            g_marlin.bftResendWaitUntilMs = now + 20;
+        }
+        return;
+    }
+
+    for (uint8_t i = 0; i < ev.okSeqCount; ++i) {
+        uint8_t ackSeq = ev.okSeqs[i];
+        uint8_t delta = static_cast<uint8_t>(ackSeq - g_marlin.bftAckedSeq);
+        if (g_marlin.bftInFlight > 0 && delta < g_marlin.bftInFlight) {
+            uint8_t ackedCount = static_cast<uint8_t>(delta + 1U);
+            g_marlin.bftAckedSeq = static_cast<uint8_t>(ackSeq + 1U);
+            g_marlin.bftInFlight -= ackedCount;
+            g_marlin.sdLastActivityMs = now;
+            g_marlin.bftStallProbes = 0;
+            if (!g_marlin.bftReplayActive) {
+                g_marlin.bftResendCount = 0;
+            }
+        }
+    }
+
+    if (g_marlin.bftInFlight > 0 &&
+        !g_marlin.bftReplayActive &&
+        (now - g_marlin.sdLastActivityMs >= 2000) &&
+        g_marlin.bftStallProbes < 3) {
+        const SentBftPacket* probe = findBftHistory(g_marlin.bftAckedSeq);
+        if (probe != nullptr &&
+            g_marlin.usb->sendRaw(reinterpret_cast<const char*>(probe->packet), probe->packetLen)) {
+            g_marlin.bftStallProbes++;
+            g_marlin.sdLastActivityMs = now;
+            Serial.printf("[SD] BFT brak ok%u od 2s -> sonda odzyskiwania (proba=%u)\n",
+                          static_cast<unsigned int>(g_marlin.bftAckedSeq),
+                          static_cast<unsigned int>(g_marlin.bftStallProbes));
+            return;
+        }
+    }
+
+    if (g_marlin.bftInFlight > 0 && (now - g_marlin.sdLastActivityMs >= BridgeConfig::MARLIN_OK_TIMEOUT_MS)) {
+        g_marlin.lastError = "Timeout odpowiedzi ok w trybie BFT";
+        abortSdTransferCleanly();
+        return;
+    }
+
+    if (g_marlin.bftReplayActive) {
+        if (now < g_marlin.bftResendWaitUntilMs || g_marlin.bftInFlight > 0) {
+            return;
+        }
+        const SentBftPacket* hist = findBftHistory(g_marlin.bftReplaySeq);
+        if (hist == nullptr) {
+            g_marlin.lastError = "Brak pakietu BFT w historii do Resend";
+            abortSdTransferCleanly();
+            return;
+        }
+        if (g_marlin.usb->sendRaw(reinterpret_cast<const char*>(hist->packet), hist->packetLen)) {
+            g_marlin.bftInFlight = 1;
+            g_marlin.bftReplaySeq++;
+            g_marlin.sdLastActivityMs = now;
+            g_marlin.bftStallProbes = 0;
+            if (g_marlin.bftReplaySeq == g_marlin.bftReplayUntilSeq) {
+                g_marlin.bftReplayActive = false;
+            }
+        }
+        return;
+    }
+
+    while (g_marlin.bftInFlight < BridgeConfig::BFT_MAX_IN_FLIGHT &&
+           g_marlin.gcodeSource.position() < g_marlin.gcodeSource.totalSize()) {
+        uint8_t chunk[120];
+        size_t maxChunk = g_marlin.bftMaxPayload;
+        if (maxChunk > sizeof(chunk)) {
+            maxChunk = sizeof(chunk);
+        }
+        size_t n = g_marlin.gcodeSource.readBytes(chunk, maxChunk);
+        if (n == 0) {
+            break;
+        }
+        uint8_t seq = g_marlin.bftSeq;
+        if (sendBftPacket(seq, BFT_PROTO_FILE_TRANSFER, BFT_FT_WRITE, chunk, static_cast<uint16_t>(n), true)) {
+            g_marlin.bftSeq++;
+            g_marlin.bftInFlight++;
+            g_marlin.sdLastActivityMs = now;
+        } else {
+            g_marlin.bftReplaySeq = seq;
+            g_marlin.bftSeq++;
+            g_marlin.bftReplayUntilSeq = g_marlin.bftSeq;
+            g_marlin.bftReplayActive = true;
+            break;
+        }
+    }
+
+    g_marlin.streamProgressBytes.store(g_marlin.gcodeSource.position(), std::memory_order_relaxed);
+
+    if (g_marlin.gcodeSource.position() >= g_marlin.gcodeSource.totalSize() &&
+        !g_marlin.bftReplayActive &&
+        g_marlin.bftInFlight == 0) {
+        g_marlin.bftCloseSeq = g_marlin.bftSeq;
+        g_marlin.bftGotPhaseOk = false;
+        g_marlin.bftGotPhasePft = false;
+        if (sendBftPacket(g_marlin.bftSeq, BFT_PROTO_FILE_TRANSFER, BFT_FT_CLOSE, nullptr, 0, true)) {
+            g_marlin.bftSeq++;
+            g_marlin.bftPhase = BftPhase::WAIT_FILE_CLOSE_ACK;
+            g_marlin.sdLastActivityMs = now;
+        } else {
+            g_marlin.lastError = "Blad wysylki BFT CLOSE po USB";
+            abortSdTransferCleanly();
+        }
+    }
+}
+
 void processSdTransfer(uint16_t unnumberedOkCount,
                        bool hasAckThroughLine,
                        uint32_t ackThroughLine,
                        bool gotOpenFailed,
                        bool gotDoneSaving,
-                       uint32_t resendLineNum) {
+                       uint32_t resendLineNum,
+                       const BftRxEvents& bftEv) {
     if (g_marlin.usb == nullptr || !g_marlin.usb->isConnected()) {
         g_marlin.lastError = "Utracono polaczenie USB podczas zapisu na SD";
+        resetBftRuntimeState();
         cleanupSpoolStorage();
         g_marlin.uploadState = BridgeUploadState::IDLE;
         g_marlin.sdInFlight = 0;
@@ -1099,6 +1802,7 @@ void processSdTransfer(uint16_t unnumberedOkCount,
     if (gotOpenFailed) {
         g_marlin.lastError = "Blad otwarcia pliku na karcie SD (brak karty SD?)";
         Serial.printf("[SD] %s\n", g_marlin.lastError.c_str());
+        resetBftRuntimeState();
         cleanupSpoolStorage();
         g_marlin.sdOpenedFile = false;
         g_marlin.uploadState = BridgeUploadState::IDLE;
@@ -1108,6 +1812,12 @@ void processSdTransfer(uint16_t unnumberedOkCount,
     }
 
     uint32_t now = millis();
+    BridgeUploadState curState = g_marlin.uploadState.load();
+
+    if (curState == BridgeUploadState::SD_STREAMING && g_marlin.bftActive) {
+        processSdBftTransfer(now, bftEv);
+        return;
+    }
 
     if (resendLineNum > 0) {
         bool fromProbeAhead = (resendLineNum >= g_marlin.sdLineNumber && g_marlin.sdStallProbeCount > 0);
@@ -1157,7 +1867,6 @@ void processSdTransfer(uint16_t unnumberedOkCount,
     }
 
     // Jesli ok zostalo calkowicie zgubione po UART, ponow najstarsza linie z historii po 3.5 s ciszy
-    BridgeUploadState curState = g_marlin.uploadState.load();
     if (g_marlin.sdInFlight > 0 &&
         g_marlin.sdOpenedFile &&
         g_marlin.sdReplayFromLine == 0 &&
@@ -1205,6 +1914,19 @@ void processSdTransfer(uint16_t unnumberedOkCount,
             size_t len = formatMarlinLineBuf(0, "M110 N0", buf, sizeof(buf));
             if (len > 0 && g_marlin.usb->sendRaw(buf, len)) {
                 Serial.printf("[SD] %.*s", static_cast<int>(len), buf);
+                bool tryBft = false;
+                if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                    tryBft = g_marlin.telemetry.bftEnabled && g_marlin.telemetry.bftSupported;
+                    xSemaphoreGive(g_marlin.mutex);
+                }
+                if (g_marlin.uploadLen == 0) {
+                    tryBft = false;
+                }
+                resetBftRuntimeState();
+                g_marlin.bftActive = tryBft;
+                g_marlin.activeTransferMode.store(
+                    tryBft ? BridgeTransferMode::BFT : BridgeTransferMode::ASCII,
+                    std::memory_order_relaxed);
                 g_marlin.sdLineNumber = 1;
                 g_marlin.sdAckedLine = 0;
                 g_marlin.sdOpenedFile = false;
@@ -1500,6 +2222,7 @@ void MarlinBridge::update() {
     bool gotOpenFailed = false;
     bool gotDoneSaving = false;
     uint32_t resendLineNum = 0;
+    BftRxEvents bftEv;
 
     while (g_marlin.usb->readLine(rxLine)) {
         const char* line = rxLine.c_str();
@@ -1512,6 +2235,7 @@ void MarlinBridge::update() {
         if (isTempLine) {
             parseTemperatureLine(rxLine);
         }
+        parseCapabilityLine(line);
 
         if (strncmp(line, "Resend:", 7) == 0) {
             long n = strtol(line + 7, nullptr, 10);
@@ -1526,7 +2250,6 @@ void MarlinBridge::update() {
         }
 
         if (isSdTransferActive) {
-            bool isResendLine = (strncmp(line, "Resend:", 7) == 0);
             bool lineOpenFailed = (strstr(line, "open failed") != nullptr);
             if (lineOpenFailed) {
                 gotOpenFailed = true;
@@ -1535,6 +2258,72 @@ void MarlinBridge::update() {
                 gotDoneSaving = true;
             }
 
+            if (g_marlin.bftActive) {
+                if (strstr(line, "Switching to Binary Protocol") != nullptr) {
+                    bftEv.sawSwitchToBinary = true;
+                }
+                if (isOk) {
+                    bftEv.sawAsciiOk = true;
+                }
+                if (isErr) {
+                    bftEv.sawError = true;
+                }
+
+                bool isBftSeqAck = false;
+                if (strncmp(line, "ss", 2) == 0 && isdigit(static_cast<unsigned char>(line[2]))) {
+                    char* afterSync = nullptr;
+                    long syncVal = strtol(line + 2, &afterSync, 10);
+                    bftEv.sawSs = true;
+                    bftEv.ssSync = static_cast<uint8_t>(syncVal & 0xFF);
+                    if (afterSync != nullptr && *afterSync == ',') {
+                        long bufVal = strtol(afterSync + 1, nullptr, 10);
+                        if (bufVal >= 32 && bufVal <= 512) {
+                            bftEv.ssBufSize = static_cast<uint16_t>(bufVal);
+                        }
+                    }
+                } else if (strncmp(line, "ok", 2) == 0 && isdigit(static_cast<unsigned char>(line[2]))) {
+                    char* endPtr = nullptr;
+                    long seqVal = strtol(line + 2, &endPtr, 10);
+                    if (seqVal >= 0 && seqVal <= 255) {
+                        if (bftEv.okSeqCount < (sizeof(bftEv.okSeqs) / sizeof(bftEv.okSeqs[0]))) {
+                            bftEv.okSeqs[bftEv.okSeqCount++] = static_cast<uint8_t>(seqVal);
+                        }
+                        isBftSeqAck = true;
+                    }
+                } else if (strstr(line, "PFT:success") != nullptr) {
+                    bftEv.sawPftSuccess = true;
+                } else if (strstr(line, "PFT:busy") != nullptr) {
+                    bftEv.sawPftBusy = true;
+                } else if (strstr(line, "PFT:fail") != nullptr || strstr(line, "PFT:ioerror") != nullptr) {
+                    bftEv.sawPftFail = true;
+                } else if (strncmp(line, "rs", 2) == 0 && isdigit(static_cast<unsigned char>(line[2]))) {
+                    long seqVal = strtol(line + 2, nullptr, 10);
+                    bftEv.hasResend = true;
+                    bftEv.resendSeq = static_cast<uint8_t>(seqVal & 0xFF);
+                    g_marlin.sdTransferResends++;
+                    if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                        g_marlin.telemetry.resendTotal++;
+                        xSemaphoreGive(g_marlin.mutex);
+                    }
+                } else if (strncmp(line, "fe", 2) == 0 && isdigit(static_cast<unsigned char>(line[2]))) {
+                    bftEv.hasFatal = true;
+                }
+
+                if ((!isBftSeqAck && !isOk) || isErr || lineOpenFailed ||
+                    bftEv.hasResend || bftEv.hasFatal || bftEv.sawSs ||
+                    strstr(line, "PFT:") != nullptr ||
+                    strstr(line, "Switching to Binary") != nullptr) {
+                    if (Serial.availableForWrite() > 80) {
+                        Serial.printf("[ENDER -> ESP] [BFT] %s\n", line);
+                    }
+                    if (isErr || lineOpenFailed || bftEv.hasFatal || bftEv.sawPftFail) {
+                        pushConsole(ConsoleDir::RX, line, now);
+                    }
+                }
+                continue;
+            }
+
+            bool isResendLine = (strncmp(line, "Resend:", 7) == 0);
             bool lineHasAck = false;
             uint32_t lineAckNum = 0;
             bool lineUnnumberedOk = false;
@@ -1576,7 +2365,11 @@ void MarlinBridge::update() {
         bool suppressSdListConsole = (g_marlin.waitingForCmdOk &&
                                       g_marlin.activeCmdKind == ActiveCmdKind::SD_LIST &&
                                       !isErr);
+        bool suppressCapsProbeConsole = (g_marlin.waitingForCmdOk &&
+                                         g_marlin.activeCmdKind == ActiveCmdKind::CAPS_PROBE &&
+                                         !isErr);
         bool suppressConsole = suppressSdListConsole ||
+                               suppressCapsProbeConsole ||
                                (g_marlin.consoleFilterTemp.load() &&
                                 (isPureTempOk ||
                                  (g_marlin.activeCmdKind == ActiveCmdKind::TEMP_POLL &&
@@ -1586,7 +2379,7 @@ void MarlinBridge::update() {
         }
 
         // Nie blokuj Core 1 na 115200 UART przy duzych zrzutach (np. M503 po USB 250000)
-        if (!suppressSdListConsole && Serial.availableForWrite() > 80) {
+        if (!suppressSdListConsole && !suppressCapsProbeConsole && Serial.availableForWrite() > 80) {
             Serial.printf("[ENDER -> ESP] %s\n", line);
         }
 
@@ -1761,11 +2554,28 @@ void MarlinBridge::update() {
                 }
             } else {
                 bool wasSyncReset = (g_marlin.activeCmdKind == ActiveCmdKind::SYNC_RESET);
+                bool wasCapsProbe = (g_marlin.activeCmdKind == ActiveCmdKind::CAPS_PROBE);
                 if (isOk || isErr) {
                     g_marlin.waitingForCmdOk = false;
                     g_marlin.activeCmdKind = ActiveCmdKind::NONE;
-                    if (isOk && wasSyncReset && !g_marlin.sdListValid) {
-                        requestSdListRefresh();
+                    if (wasCapsProbe) {
+                        g_marlin.capsProbed = true;
+                        g_marlin.capsProbeQueued = false;
+                        bool bftSup = false;
+                        bool amlSup = false;
+                        if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                            bftSup = g_marlin.telemetry.bftSupported;
+                            amlSup = g_marlin.telemetry.amlSupported;
+                            xSemaphoreGive(g_marlin.mutex);
+                        }
+                        Serial.printf("[MARLIN] M115 Cap: BFT=%d, AML=%d\n",
+                                      bftSup ? 1 : 0, amlSup ? 1 : 0);
+                    }
+                    if (isOk && wasSyncReset) {
+                        enqueueInternalCapsProbe();
+                        if (!g_marlin.sdListValid) {
+                            requestSdListRefresh();
+                        }
                     }
                 }
             }
@@ -1776,6 +2586,7 @@ void MarlinBridge::update() {
         g_marlin.wasConnected = false;
         if (curUploadState != BridgeUploadState::IDLE &&
             curUploadState != BridgeUploadState::RECEIVING_HTTP) {
+            resetBftRuntimeState();
             cleanupSpoolStorage();
             g_marlin.uploadState.store(BridgeUploadState::IDLE);
             g_marlin.sdInFlight = 0;
@@ -1783,6 +2594,11 @@ void MarlinBridge::update() {
         }
         if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             failAllPendingExecLocked("Brak polaczenia USB z drukarka", now);
+            g_marlin.capsProbed = false;
+            g_marlin.capsProbeQueued = false;
+            g_marlin.telemetry.bftDetected = false;
+            g_marlin.telemetry.bftSupported = false;
+            g_marlin.telemetry.amlSupported = false;
             g_marlin.sdListValid = false;
             g_marlin.sdFilesCount = 0;
             g_marlin.sdListSeq++;
@@ -1810,11 +2626,12 @@ void MarlinBridge::update() {
 
     // Priorytet 1: Trwajacy transfer pliku G-code na karte SD drukarki
     if (isSdTransferActive) {
-        if (hasAckThroughLine || unnumberedOkCount > 0) {
+        if ((!g_marlin.bftActive && (hasAckThroughLine || unnumberedOkCount > 0)) ||
+            (g_marlin.bftActive && bftEv.sawAsciiOk)) {
             g_marlin.waitingForCmdOk = false;
         }
         processSdTransfer(unnumberedOkCount, hasAckThroughLine, ackThroughLine,
-                          gotOpenFailed, gotDoneSaving, resendLineNum);
+                          gotOpenFailed, gotDoneSaving, resendLineNum, bftEv);
         return;
     }
 
@@ -1893,7 +2710,12 @@ void MarlinBridge::update() {
             pushConsole(ConsoleDir::INFO, "[TIMEOUT] Brak odpowiedzi ok z Marlina", checkNow);
             g_marlin.usb->discardPartialRxLine();
 
-            if (g_marlin.activeCmdKind == ActiveCmdKind::SD_LIST) {
+            if (g_marlin.activeCmdKind == ActiveCmdKind::CAPS_PROBE) {
+                if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                    g_marlin.capsProbeQueued = false;
+                    xSemaphoreGive(g_marlin.mutex);
+                }
+            } else if (g_marlin.activeCmdKind == ActiveCmdKind::SD_LIST) {
                 if (xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                     g_marlin.sdListRefreshing = false;
                     snprintf(g_marlin.sdListError, sizeof(g_marlin.sdListError),
@@ -1971,6 +2793,11 @@ void MarlinBridge::update() {
                 g_marlin.activeExecPostAction = ExecPostAction::NONE;
                 g_marlin.activeExecTargetShort[0] = '\0';
                 startWaitingCmd(ActiveCmdKind::SD_LIST, false, SD_LIST_TIMEOUT_MS, now);
+            } else if (nextCmd.isCapsProbe) {
+                g_marlin.activeExecId = 0;
+                g_marlin.activeExecPostAction = ExecPostAction::NONE;
+                g_marlin.activeExecTargetShort[0] = '\0';
+                startWaitingCmd(ActiveCmdKind::CAPS_PROBE, false, 0, now);
             } else if (nextCmd.execId > 0) {
                 g_marlin.activeExecId = nextCmd.execId;
                 g_marlin.activeExecPostAction = nextCmd.postAction;
@@ -1992,7 +2819,10 @@ void MarlinBridge::update() {
                 startWaitingCmd(ActiveCmdKind::MANUAL_CMD, isLong, nextCmd.customTimeoutMs, now);
             }
         } else {
-            if (nextCmd.isSdList && xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            if (nextCmd.isCapsProbe && xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                g_marlin.capsProbeQueued = false;
+                xSemaphoreGive(g_marlin.mutex);
+            } else if (nextCmd.isSdList && xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
                 g_marlin.sdListRefreshing = false;
                 snprintf(g_marlin.sdListError, sizeof(g_marlin.sdListError), "Blad wysylki M20 L po USB");
                 xSemaphoreGive(g_marlin.mutex);
@@ -2713,4 +3543,34 @@ size_t MarlinBridge::getUploadProgressBytes() const {
 
 size_t MarlinBridge::getUploadTotalBytes() const {
     return g_marlin.uploadLen;
+}
+
+BridgeTransferMode MarlinBridge::getActiveTransferMode() const {
+    return g_marlin.activeTransferMode.load(std::memory_order_relaxed);
+}
+
+bool MarlinBridge::setBftEnabled(bool enabled) {
+    if (isBusyWithSdTransfer()) {
+        return false;
+    }
+    if (g_marlin.mutex != nullptr && xSemaphoreTake(g_marlin.mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        g_marlin.telemetry.bftEnabled = enabled;
+        xSemaphoreGive(g_marlin.mutex);
+        Serial.printf("[SD] Tryb binarny BFT (M28 B1): %s\n", enabled ? "WLACZONY" : "WYLACZONY");
+        return true;
+    }
+    g_marlin.telemetry.bftEnabled = enabled;
+    return true;
+}
+
+bool MarlinBridge::isBftEnabled() const {
+    return getTelemetry().bftEnabled;
+}
+
+bool MarlinBridge::isBftSupported() const {
+    return getTelemetry().bftSupported;
+}
+
+bool MarlinBridge::isAmlSupported() const {
+    return getTelemetry().amlSupported;
 }

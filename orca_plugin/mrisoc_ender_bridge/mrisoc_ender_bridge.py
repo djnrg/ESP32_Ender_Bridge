@@ -4,8 +4,8 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "MRiscoC Ender 3 V2 Bridge"
-# version = "1.3.0"
-# description = "Sterowanie Ender 3 V2 (MRiscoC), Karta SD (M20/M23/M30/M524), wykresy live, UBL/Tramming/BLTouch/Kinematyka, MPC/PID, motywy LCD C11 i konsola"
+# version = "1.4.2"
+# description = "Sterowanie Ender 3 V2 (MRiscoC), BFT M28 B1, miniatury JPG, SlicingPipeline AML C29 A + C108, Karta SD, UBL/Tramming/BLTouch/Kinematyka, MPC/PID, C11 i konsola"
 # author = "djnrg"
 # ///
 
@@ -13,23 +13,91 @@
 
 from __future__ import annotations
 
+import base64
 from collections import deque
 import copy
 import http.client
 import json
 import math
+import os
 import re
 import socket
+import struct
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any, Callable
 
-import orca
-from orca.pages import PagesPluginCapabilityBase
-from orca.script import ScriptPluginCapabilityBase
+try:
+    import orca
+    from orca.pages import PagesPluginCapabilityBase
+    from orca.script import ScriptPluginCapabilityBase
+    from orca.slicing import SlicingPipelineCapabilityBase, Step
+    HAS_ORCA = True
+except ImportError:
+    HAS_ORCA = False
+
+    class _StubPluginResult:
+        RecoverableError = 1
+        PermanentError = 2
+
+    class _StubExecutionResult:
+        def __init__(self, ok: bool = True, msg: str = "", detail: str = "") -> None:
+            self.ok = ok
+            self.msg = msg
+            self.detail = detail
+
+        @classmethod
+        def success(cls, msg: str = "", detail: str = "") -> "_StubExecutionResult":
+            return cls(True, msg, detail)
+
+        @classmethod
+        def failure(cls, _code: Any = None, msg: str = "", detail: str = "") -> "_StubExecutionResult":
+            return cls(False, msg, detail)
+
+    class _StubOrcaModule:
+        ExecutionResult = _StubExecutionResult
+        PluginResult = _StubPluginResult
+        base = object
+
+        @staticmethod
+        def plugin(cls: Any) -> Any:
+            return cls
+
+        @staticmethod
+        def request_permissions(**_kwargs: Any) -> None:
+            return None
+
+        @staticmethod
+        def register_capability(_cap: Any) -> None:
+            return None
+
+    class _StubCapabilityBase:
+        def __init__(self) -> None:
+            self._cfg = "{}"
+
+        def get_config(self) -> str:
+            return self._cfg
+
+        def save_config(self, raw: str) -> bool:
+            self._cfg = str(raw)
+            return True
+
+    class _StubStep:
+        psGCodePostProcess = 12
+
+    orca = _StubOrcaModule()
+    PagesPluginCapabilityBase = _StubCapabilityBase
+    ScriptPluginCapabilityBase = _StubCapabilityBase
+    SlicingPipelineCapabilityBase = _StubCapabilityBase
+    Step = _StubStep
+
+PLUGIN_VERSION = "1.4.2"
 
 
 DEFAULT_HOST = "http://ender3v2.local"
@@ -961,6 +1029,878 @@ def validate_c104_temp(raw_temp: Any, allow_above_ptfe: bool = False) -> tuple[b
     return True, temp, ""
 
 
+MAX_MRISCOC_THUMB_B64_BYTES = 25000  # MRiscoC hasPreview() limit tsize <= 0x61A8 znaków Base64
+MAX_MRISCOC_THUMB_BYTES = 18750      # Maks. surowy JPEG mieszczący się w 25000 znakach Base64
+PIPELINE_CONFIG_FILENAME = ".mrisoc_ender_bridge_pipeline.json"
+PIPELINE_CONFIG_PATH = os.path.realpath(
+    os.path.join(os.path.expanduser("~"), PIPELINE_CONFIG_FILENAME)
+)
+
+DEFAULT_PIPELINE_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "mesh_mode": "none",  # "none" | "ubl_load" | "aml_c29a" | "adaptive_c29"
+    "ubl_slot": 0,
+    "c29_margin": 5.0,
+    "c29_grid_x": 5,
+    "c29_grid_y": 5,
+    "c29_min_probe_x": 26.0,
+    "c29_max_probe_x": 204.0,
+    "c29_min_probe_y": 26.0,
+    "c29_max_probe_y": 204.0,
+    "format_thumbnails": True,
+    "inject_metadata": True,
+    "auto_dismiss_mesh_viewer": True,
+    "auto_save_mesh": False,
+    "auto_save_mesh_slot": 6,
+    "replace_existing_load": False,
+    "last_report": None,
+}
+_SHARED_PIPELINE_CONFIG: dict[str, Any] | None = None
+_SHARED_PIPELINE_LOCK = threading.Lock()
+_DIRECT_HTTP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _default_save_dirs() -> dict[str, str]:
+    dirs: dict[str, str] = {}
+    for key, sub in (("downloads", "Downloads"), ("desktop", "Desktop"), ("documents", "Documents")):
+        p = os.path.realpath(os.path.expanduser(f"~/{sub}"))
+        dirs[key] = p
+    return dirs
+
+
+def _default_rw_paths() -> list[str]:
+    paths: list[str] = [
+        PIPELINE_CONFIG_PATH,
+        "/tmp/*",
+        "/private/tmp/*",
+        "/private/var/folders/*",
+    ]
+    for p in _default_save_dirs().values():
+        if p and os.path.isdir(p):
+            paths.append(f"{p}/*")
+    dedup: list[str] = []
+    for p in paths:
+        if p not in dedup:
+            dedup.append(p)
+    return dedup
+
+
+def sanitize_pipeline_config(raw: Any) -> dict[str, Any]:
+    cfg = copy.deepcopy(DEFAULT_PIPELINE_CONFIG)
+    if not isinstance(raw, dict):
+        return cfg
+
+    cfg["enabled"] = bool(raw.get("enabled", cfg["enabled"]))
+    mode = str(raw.get("mesh_mode", cfg["mesh_mode"])).strip()
+    if mode in ("none", "ubl_load", "aml_c29a", "adaptive_c29"):
+        cfg["mesh_mode"] = mode
+
+    try:
+        slot = int(raw.get("ubl_slot", cfg["ubl_slot"]))
+    except (TypeError, ValueError):
+        slot = 0
+    cfg["ubl_slot"] = max(0, min(6, slot))
+
+    def _fval(key: str, default: float, lo: float, hi: float) -> float:
+        try:
+            v = float(raw.get(key, default))
+            if not math.isfinite(v):
+                return default
+            return round(max(lo, min(hi, v)), 2)
+        except (TypeError, ValueError):
+            return default
+
+    def _ival(key: str, default: int, lo: int, hi: int) -> int:
+        try:
+            return max(lo, min(hi, int(raw.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+
+    cfg["c29_margin"] = _fval("c29_margin", 5.0, 0.0, 40.0)
+    cfg["c29_grid_x"] = _ival("c29_grid_x", 5, 3, 9)
+    cfg["c29_grid_y"] = _ival("c29_grid_y", 5, 3, 9)
+    cfg["c29_min_probe_x"] = _fval("c29_min_probe_x", 26.0, 0.0, 220.0)
+    cfg["c29_max_probe_x"] = _fval("c29_max_probe_x", 204.0, 20.0, 250.0)
+    cfg["c29_min_probe_y"] = _fval("c29_min_probe_y", 26.0, 0.0, 220.0)
+    cfg["c29_max_probe_y"] = _fval("c29_max_probe_y", 204.0, 20.0, 250.0)
+    if cfg["c29_min_probe_x"] >= cfg["c29_max_probe_x"] - 10.0:
+        cfg["c29_min_probe_x"] = 26.0
+        cfg["c29_max_probe_x"] = 204.0
+    if cfg["c29_min_probe_y"] >= cfg["c29_max_probe_y"] - 10.0:
+        cfg["c29_min_probe_y"] = 26.0
+        cfg["c29_max_probe_y"] = 204.0
+    cfg["format_thumbnails"] = bool(raw.get("format_thumbnails", cfg["format_thumbnails"]))
+    cfg["inject_metadata"] = bool(raw.get("inject_metadata", cfg["inject_metadata"]))
+    cfg["auto_dismiss_mesh_viewer"] = bool(raw.get("auto_dismiss_mesh_viewer", cfg["auto_dismiss_mesh_viewer"]))
+    cfg["auto_save_mesh"] = bool(raw.get("auto_save_mesh", cfg["auto_save_mesh"]))
+    cfg["auto_save_mesh_slot"] = _ival("auto_save_mesh_slot", 6, 0, 6)
+    cfg["replace_existing_load"] = bool(raw.get("replace_existing_load", cfg["replace_existing_load"]))
+    last_rep = raw.get("last_report")
+    cfg["last_report"] = copy.deepcopy(last_rep) if isinstance(last_rep, dict) else None
+    return cfg
+
+
+def _resolve_cli_python() -> str:
+    exe = sys.executable or ""
+    if "python" in os.path.basename(exe).lower():
+        return exe
+    orca_py = "/Applications/OrcaSlicer.app/Contents/Resources/python/bin/python3"
+    if os.path.isfile(orca_py):
+        return orca_py
+    return "python3"
+
+
+def _get_shared_pipeline_config(config_path: str = PIPELINE_CONFIG_PATH) -> dict[str, Any]:
+    global _SHARED_PIPELINE_CONFIG
+    with _SHARED_PIPELINE_LOCK:
+        if _SHARED_PIPELINE_CONFIG is None:
+            loaded: dict[str, Any] | None = None
+            try:
+                if os.path.isfile(config_path):
+                    with open(config_path, "r", encoding="utf-8") as fh:
+                        parsed = json.load(fh)
+                    if isinstance(parsed, dict):
+                        loaded = sanitize_pipeline_config(parsed)
+            except Exception:
+                loaded = None
+            _SHARED_PIPELINE_CONFIG = loaded if loaded is not None else sanitize_pipeline_config({})
+        return copy.deepcopy(_SHARED_PIPELINE_CONFIG)
+
+
+def _set_shared_pipeline_config(raw: Any, config_path: str = PIPELINE_CONFIG_PATH, persist: bool = True) -> dict[str, Any]:
+    global _SHARED_PIPELINE_CONFIG
+    clean = sanitize_pipeline_config(raw)
+    with _SHARED_PIPELINE_LOCK:
+        _SHARED_PIPELINE_CONFIG = copy.deepcopy(clean)
+        if persist:
+            try:
+                with open(config_path, "w", encoding="utf-8") as fh:
+                    json.dump(clean, fh, indent=2, ensure_ascii=False)
+            except Exception:
+                pass
+    return clean
+
+
+def parse_jpeg_dimensions(raw: bytes) -> tuple[int, int] | None:
+    if len(raw) < 4 or raw[0] != 0xFF or raw[1] != 0xD8:
+        return None
+    i = 2
+    n = len(raw)
+    while i + 1 < n:
+        if raw[i] != 0xFF:
+            i += 1
+            continue
+        while i < n and raw[i] == 0xFF:
+            i += 1
+        if i >= n:
+            break
+        marker = raw[i]
+        i += 1
+        if marker in (0x00, 0x01, 0xD8, 0xD9) or (0xD0 <= marker <= 0xD7):
+            continue
+        if i + 2 > n:
+            break
+        seg_len = struct.unpack(">H", raw[i : i + 2])[0]
+        if seg_len < 2 or i + seg_len > n:
+            break
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3):
+            if seg_len >= 7:
+                height, width = struct.unpack(">HH", raw[i + 3 : i + 7])
+                return int(width), int(height)
+            break
+        i += seg_len
+    return None
+
+
+_THUMB_BEGIN_RE = re.compile(
+    r"^\s*;\s*(thumbnail(?:_JPG|_PNG|_QOI)?|jpg)\s+begin\s+(\d+)x(\d+)\s+(\d+)\s*$",
+    re.IGNORECASE,
+)
+_THUMB_END_RE = re.compile(
+    r"^\s*;\s*(thumbnail(?:_JPG|_PNG|_QOI)?|jpg)\s+end\b",
+    re.IGNORECASE,
+)
+
+
+def inspect_gcode_thumbnails(text: str) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    lines = text.splitlines(keepends=True)
+    idx = 0
+    while idx < len(lines):
+        line_stripped = lines[idx].rstrip("\r\n")
+        m = _THUMB_BEGIN_RE.match(line_stripped)
+        if not m:
+            idx += 1
+            continue
+        tag = m.group(1)
+        decl_w = int(m.group(2))
+        decl_h = int(m.group(3))
+        decl_size = int(m.group(4))
+        start_idx = idx
+        b64_parts: list[str] = []
+        end_idx = idx
+        idx += 1
+        closed = False
+        while idx < len(lines):
+            cur = lines[idx].rstrip("\r\n")
+            if _THUMB_END_RE.match(cur):
+                end_idx = idx
+                closed = True
+                idx += 1
+                break
+            if cur.lstrip().startswith(";"):
+                chunk = cur.lstrip()[1:].strip()
+                if chunk:
+                    b64_parts.append(chunk)
+            idx += 1
+        if not closed:
+            break
+        b64_str = "".join(b64_parts)
+        raw = b""
+        decode_err = ""
+        try:
+            raw = base64.b64decode(b64_str, validate=False)
+        except Exception as exc:
+            decode_err = str(exc)
+
+        fmt = "UNKNOWN"
+        dims: tuple[int, int] | None = None
+        if raw.startswith(b"\xff\xd8\xff"):
+            fmt = "JPG"
+            dims = parse_jpeg_dimensions(raw)
+        elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            fmt = "PNG"
+            if len(raw) >= 24:
+                dims = struct.unpack(">II", raw[16:24])
+        elif raw.startswith(b"qoif"):
+            fmt = "QOI"
+            if len(raw) >= 12:
+                dims = struct.unpack(">II", raw[4:12])
+        elif "png" in tag.lower():
+            fmt = "PNG"
+        elif "jpg" in tag.lower():
+            fmt = "JPG"
+
+        byte_len = len(raw) if raw else decl_size
+        b64_len = len(b64_str)
+        actual_w, actual_h = dims if dims else (decl_w, decl_h)
+        mriscoc_dims_ok = 100 <= actual_w <= 230 and actual_h <= 200
+        mriscoc_size_ok = b64_len <= MAX_MRISCOC_THUMB_B64_BYTES
+        mriscoc_ok = (
+            fmt == "JPG"
+            and len(raw) > 0
+            and not decode_err
+            and mriscoc_size_ok
+            and mriscoc_dims_ok
+        )
+        mriscoc_decl_ok = (
+            (tag.lower() == "thumbnail" and decl_size == b64_len)
+            or (tag.lower() == "jpg" and decl_size == len(raw))
+        )
+        blocks.append({
+            "tag": tag,
+            "format": fmt,
+            "declWidth": decl_w,
+            "declHeight": decl_h,
+            "width": actual_w,
+            "height": actual_h,
+            "declBytes": decl_size,
+            "bytes": byte_len,
+            "b64Bytes": b64_len,
+            "b64": b64_str,
+            "raw": raw,
+            "decodeError": decode_err,
+            "mriscocReady": (mriscoc_ok and mriscoc_decl_ok),
+            "mriscocCompatible": mriscoc_ok,
+            "startLine": start_idx,
+            "endLine": end_idx,
+        })
+    return blocks
+
+
+def format_mriscoc_thumbnails(text: str, strip_non_jpg: bool = True) -> tuple[str, dict[str, Any]]:
+    blocks = inspect_gcode_thumbnails(text)
+    warnings: list[str] = []
+    if not blocks:
+        return text, {
+            "found": 0,
+            "hasJpg": False,
+            "hasPng": False,
+            "selected": None,
+            "thumbBlock": "",
+            "warnings": ["Brak osadzonych miniatur w G-code (ustaw w OrcaSlicer: Miniatury 230x180, Format JPG)."],
+        }
+
+    jpg_blocks = [b for b in blocks if b["format"] == "JPG" and b["raw"]]
+    png_blocks = [b for b in blocks if b["format"] in ("PNG", "QOI")]
+    selected: dict[str, Any] | None = None
+    if jpg_blocks:
+        within_limit = [b for b in jpg_blocks if b["b64Bytes"] <= MAX_MRISCOC_THUMB_B64_BYTES]
+        pool = within_limit if within_limit else jpg_blocks
+        # Prefer 230x180 or MRiscoC-compatible (width 100..230, height <= 200) fitting <= 25000 B Base64
+        selected = max(
+            pool,
+            key=lambda b: (
+                1 if (b["width"], b["height"]) == (230, 180) else 0,
+                1 if (100 <= b["width"] <= 230 and b["height"] <= 200) else 0,
+                b["width"] * b["height"],
+                -b["bytes"],
+            ),
+        )
+        if selected["b64Bytes"] > MAX_MRISCOC_THUMB_B64_BYTES:
+            warnings.append(
+                f"Miniatura JPG ma {selected['bytes']} B ({selected['b64Bytes']} B Base64 > 25000 B / ~18.3 KB JPG, limit < 20 KB MRiscoC DWIN) — zmniejsz rozdzielczość do 230x180 lub uprość model."
+            )
+        if selected["width"] < 100 or selected["width"] > 230 or selected["height"] > 200:
+            warnings.append(
+                f"Rozmiar miniatury {selected['width']}x{selected['height']} wykracza poza zakres parsera MRiscoC (szer. 100..230 px, wys. <= 200 px; zalecane 230x180)."
+            )
+    elif png_blocks:
+        warnings.append(
+            "Wykryto wyłącznie miniaturę PNG/QOI — ekran Ender 3 V2 (MRiscoC ProUI) obsługuje tylko JPEG! Zmień Format miniatur na JPG (230x180) w ustawieniach drukarki OrcaSlicer."
+        )
+
+    lines = text.splitlines(keepends=True)
+    remove_ranges: list[tuple[int, int]] = []
+    for b in blocks:
+        is_non_jpg = b["format"] != "JPG"
+        if strip_non_jpg or not is_non_jpg or b is selected:
+            remove_ranges.append((b["startLine"], b["endLine"]))
+
+    kept_lines: list[str] = []
+    skip_idx: set[int] = set()
+    for st, en in remove_ranges:
+        for k in range(st, en + 1):
+            skip_idx.add(k)
+    for idx, ln in enumerate(lines):
+        if idx not in skip_idx:
+            kept_lines.append(ln)
+
+    # Usun opcjonalne puste bloki ; THUMBNAIL_BLOCK_START ... ; THUMBNAIL_BLOCK_END po wyczyszczeniu PNG
+    cleaned_kept: list[str] = []
+    k = 0
+    while k < len(kept_lines):
+        if kept_lines[k].strip().upper() == "; THUMBNAIL_BLOCK_START":
+            j = k + 1
+            empty_wrapper = False
+            while j < len(kept_lines) and j < k + 8:
+                s_inner = kept_lines[j].strip()
+                if s_inner.upper() == "; THUMBNAIL_BLOCK_END":
+                    empty_wrapper = True
+                    break
+                if s_inner not in ("", ";"):
+                    break
+                j += 1
+            if empty_wrapper:
+                k = j + 1
+                if k < len(kept_lines) and kept_lines[k].strip() == "":
+                    k += 1
+                continue
+        cleaned_kept.append(kept_lines[k])
+        k += 1
+    kept_lines = cleaned_kept
+
+    thumb_block = ""
+    if selected is not None:
+        raw_bytes = selected["raw"]
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        w, h = selected["width"], selected["height"]
+        chunked = [f"; {b64[pos : pos + 78]}" for pos in range(0, len(b64), 78)]
+        # MRiscoC getFileHeader() / hasPreview() oczekuje dla '; thumbnail begin' długości ciągu Base64
+        thumb_block = "\n".join(
+            [f"; thumbnail begin {w}x{h} {len(b64)}"] + chunked + ["; thumbnail end"]
+        ) + "\n"
+
+    summary_selected = None
+    if selected is not None:
+        summary_selected = {
+            "width": selected["width"],
+            "height": selected["height"],
+            "bytes": selected["bytes"],
+            "b64Bytes": len(b64),
+            "format": "JPG",
+            "originalTag": selected["tag"],
+            "within20Kb": len(b64) <= MAX_MRISCOC_THUMB_B64_BYTES,
+            "previewDataUrl": "data:image/jpeg;base64," + b64,
+        }
+
+    return "".join(kept_lines), {
+        "found": len(blocks),
+        "hasJpg": bool(jpg_blocks),
+        "hasPng": bool(png_blocks),
+        "selected": summary_selected,
+        "thumbBlock": thumb_block,
+        "warnings": warnings,
+    }
+
+
+def _parse_slicer_duration_s(raw: str) -> int | None:
+    s = raw.strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        return int(round(float(s)))
+    total = 0
+    matched = False
+    for num, unit in re.findall(r"(\d+)\s*([dhms])", s.lower()):
+        matched = True
+        val = int(num)
+        if unit == "d":
+            total += val * 86400
+        elif unit == "h":
+            total += val * 3600
+        elif unit == "m":
+            total += val * 60
+        elif unit == "s":
+            total += val
+    return total if matched else None
+
+
+def compute_gcode_print_bbox(lines: list[str]) -> dict[str, Any]:
+    abs_xyz = True
+    abs_e = True
+    cur_x = 0.0
+    cur_y = 0.0
+    cur_z = 0.0
+    cur_e = 0.0
+
+    all_bounds = [math.inf, math.inf, math.inf, -math.inf, -math.inf, -math.inf]
+    model_bounds = [math.inf, math.inf, math.inf, -math.inf, -math.inf, -math.inf]
+    in_custom_block = False
+    saw_layer_change = False
+    after_first_layer = False
+
+    est_time_s: int | None = None
+    filament_mm: float | None = None
+    layer_height: float | None = None
+    total_positive_e = 0.0
+
+    def _upd(b: list[float], x: float, y: float, z: float) -> None:
+        if x < b[0]:
+            b[0] = x
+        if y < b[1]:
+            b[1] = y
+        if z < b[2]:
+            b[2] = z
+        if x > b[3]:
+            b[3] = x
+        if y > b[4]:
+            b[4] = y
+        if z > b[5]:
+            b[5] = z
+
+    for raw_ln in lines:
+        s = raw_ln.strip()
+        if not s:
+            continue
+        if s.startswith(";"):
+            low = s.lower()
+            if ";layer_change" in low or "; layer:" in low or low.startswith(";layer:"):
+                saw_layer_change = True
+                after_first_layer = True
+            elif ";type:custom" in low:
+                in_custom_block = True
+            elif low.startswith(";type:"):
+                in_custom_block = False
+            elif low.startswith(";time:"):
+                try:
+                    est_time_s = int(float(s.split(":", 1)[1].strip()))
+                except ValueError:
+                    pass
+            elif "estimated printing time" in low and "=" in s:
+                parsed = _parse_slicer_duration_s(s.split("=", 1)[1])
+                if parsed is not None:
+                    est_time_s = parsed
+            elif "filament used [mm]" in low and "=" in s:
+                try:
+                    vals = [float(v.strip()) for v in s.split("=", 1)[1].split(",") if v.strip()]
+                    if vals:
+                        filament_mm = sum(vals)
+                except ValueError:
+                    pass
+            elif low.startswith(";filament used:"):
+                val_s = s.split(":", 1)[1].strip().lower()
+                try:
+                    if val_s.endswith("m") and not val_s.endswith("mm"):
+                        filament_mm = float(val_s[:-1].strip()) * 1000.0
+                    elif val_s.endswith("mm"):
+                        filament_mm = float(val_s[:-2].strip())
+                except ValueError:
+                    pass
+            elif (low.startswith("; layer_height =") or low.startswith(";layer_height =")) and "=" in s:
+                try:
+                    layer_height = float(s.split("=", 1)[1].strip())
+                except ValueError:
+                    pass
+            elif low.startswith(";layer height:"):
+                try:
+                    layer_height = float(s.split(":", 1)[1].strip())
+                except ValueError:
+                    pass
+            continue
+
+        code_part = s.split(";", 1)[0].strip()
+        if not code_part:
+            continue
+        tokens = code_part.split()
+        cmd = tokens[0].upper()
+
+        if cmd == "G90":
+            abs_xyz = True
+            continue
+        if cmd == "G91":
+            abs_xyz = False
+            continue
+        if cmd == "M82":
+            abs_e = True
+            continue
+        if cmd == "M83":
+            abs_e = False
+            continue
+        if cmd == "G92":
+            for tok in tokens[1:]:
+                if len(tok) < 2:
+                    continue
+                ax, rest = tok[0].upper(), tok[1:]
+                try:
+                    v = float(rest)
+                except ValueError:
+                    continue
+                if ax == "X":
+                    cur_x = v
+                elif ax == "Y":
+                    cur_y = v
+                elif ax == "Z":
+                    cur_z = v
+                elif ax == "E":
+                    cur_e = v
+            continue
+
+        if cmd not in ("G0", "G1", "G2", "G3"):
+            continue
+
+        nx, ny, nz, ne = cur_x, cur_y, cur_z, cur_e
+        has_xy = False
+        has_e = False
+        for tok in tokens[1:]:
+            if len(tok) < 2:
+                continue
+            ax, rest = tok[0].upper(), tok[1:]
+            try:
+                v = float(rest)
+            except ValueError:
+                continue
+            if ax == "X":
+                nx = v if abs_xyz else (cur_x + v)
+                has_xy = True
+            elif ax == "Y":
+                ny = v if abs_xyz else (cur_y + v)
+                has_xy = True
+            elif ax == "Z":
+                nz = v if abs_xyz else (cur_z + v)
+            elif ax == "E":
+                ne = v if abs_e else (cur_e + v)
+                has_e = True
+
+        de = (ne - cur_e) if has_e else 0.0
+        if de > 0:
+            total_positive_e += de
+
+        is_extruding = has_xy and has_e and (de > 1e-6)
+        if is_extruding:
+            _upd(all_bounds, cur_x, cur_y, cur_z)
+            _upd(all_bounds, nx, ny, nz)
+            if not in_custom_block and (after_first_layer or not saw_layer_change):
+                _upd(model_bounds, cur_x, cur_y, cur_z)
+                _upd(model_bounds, nx, ny, nz)
+
+        cur_x, cur_y, cur_z, cur_e = nx, ny, nz, ne
+
+    chosen = model_bounds if math.isfinite(model_bounds[0]) else all_bounds
+    has_bbox = math.isfinite(chosen[0]) and math.isfinite(chosen[3])
+    return {
+        "hasBbox": has_bbox,
+        "minx": round(chosen[0], 2) if has_bbox else 0.0,
+        "miny": round(chosen[1], 2) if has_bbox else 0.0,
+        "minz": round(chosen[2], 2) if has_bbox else 0.0,
+        "maxx": round(chosen[3], 2) if has_bbox else 0.0,
+        "maxy": round(chosen[4], 2) if has_bbox else 0.0,
+        "maxz": round(chosen[5], 2) if has_bbox else 0.0,
+        "timeSeconds": est_time_s if est_time_s is not None else 0,
+        "filamentMeters": round((filament_mm if filament_mm is not None else total_positive_e) / 1000.0, 5),
+        "layerHeight": round(layer_height if layer_height is not None else 0.2, 3),
+    }
+
+
+def apply_mriscoc_start_automation(
+    lines: list[str],
+    bbox: dict[str, Any],
+    cfg: dict[str, Any],
+) -> tuple[list[str], dict[str, Any]]:
+    mode = str(cfg.get("mesh_mode", "none"))
+    if mode == "none":
+        return lines, {"meshMode": "none", "action": "disabled", "insertedLines": []}
+
+    g28_idx = -1
+    search_limit = min(len(lines), 400)
+    for idx in range(search_limit):
+        code = lines[idx].split(";", 1)[0].strip().upper()
+        if code == "G28" or code.startswith("G28 "):
+            g28_idx = idx
+            break
+        if ";layer_change" in lines[idx].lower() or lines[idx].strip().lower().startswith(";type:"):
+            if idx > 80 and g28_idx < 0:
+                break
+
+    if g28_idx < 0:
+        return lines, {
+            "meshMode": mode,
+            "action": "no_g28",
+            "insertedLines": [],
+            "warning": "Nie znaleziono komendy G28 w sekcji startowej — pominięto wstrzykiwanie UBL/AML.",
+        }
+
+    # Anti-duplication: rozroznij pelne sondowanie (C29 / G29 P / nasz blok) od statycznego ladowania slotu (G29 L / M420 S1)
+    dynamic_cmds: list[str] = []
+    static_load_indices: list[int] = []
+    static_cmds: list[str] = []
+    scan_end = min(len(lines), g28_idx + 50)
+    for idx in range(max(0, g28_idx - 10), scan_end):
+        raw_line = lines[idx]
+        if "; mrisoc bridge:" in raw_line.lower():
+            dynamic_cmds.append("; MRiscoC Bridge")
+            continue
+        raw_upper = raw_line.split(";", 1)[0].strip().upper()
+        if not raw_upper:
+            continue
+        if re.match(r"^(C29\b|G29\s+P\d*)", raw_upper):
+            dynamic_cmds.append(raw_upper)
+        elif re.match(r"^(G29\s+[LA]\d*\b|M420\s+S1\b)", raw_upper):
+            static_load_indices.append(idx)
+            static_cmds.append(raw_upper)
+
+    replace_load = bool(cfg.get("replace_existing_load", False))
+    if dynamic_cmds or (static_cmds and not replace_load):
+        existing_all = dynamic_cmds + static_cmds
+        return lines, {
+            "meshMode": mode,
+            "action": "skipped_existing",
+            "existing": existing_all,
+            "insertedLines": [],
+            "warning": f"Start G-code zawiera już aktywne komendy poziomowania ({existing_all[0]}) — pominięto duplikację.",
+        }
+
+    eol = "\r\n" if (lines and lines[0].endswith("\r\n")) else "\n"
+    auto_dismiss = bool(cfg.get("auto_dismiss_mesh_viewer", True))
+    auto_save = bool(cfg.get("auto_save_mesh", False))
+    auto_save_slot = max(0, min(6, int(cfg.get("auto_save_mesh_slot", 6))))
+
+    inserted: list[str] = []
+    if mode == "ubl_load":
+        slot = max(0, min(6, int(cfg.get("ubl_slot", 0))))
+        inserted = [
+            f"; MRiscoC Bridge: UBL slot {slot}",
+            f"G29 L{slot} ; zaladuj slot UBL",
+            "G29 A ; aktywuj UBL",
+            "G29 J ; 3-punktowe pochylenie siatki (tilt)",
+        ]
+    elif mode == "aml_c29a":
+        inserted = [
+            "; MRiscoC Bridge: Adaptive Mesh Leveling 2.0",
+            "C29 A ; automatyczne dopasowanie obszaru do modelu",
+            "G29 P1 ; sondowanie adaptacyjne",
+        ]
+        if auto_dismiss:
+            inserted.append("C108 ; zamknij ekran Auto Build Mesh i kontynuuj druk")
+        if auto_save:
+            inserted.append(f"G29 S{auto_save_slot} ; zapisz zmierzona siatke do slotu {auto_save_slot}")
+        inserted.append("G29 A ; aktywacja UBL")
+    elif mode == "adaptive_c29":
+        if not bbox.get("hasBbox"):
+            return lines, {
+                "meshMode": mode,
+                "action": "no_bbox",
+                "insertedLines": [],
+                "warning": "Nie wykryto obrysu modelu (MINX..MAXY) — pominięto generowanie C29.",
+            }
+        margin = float(cfg.get("c29_margin", 5.0))
+        min_x = float(cfg.get("c29_min_probe_x", 26.0))
+        max_x = float(cfg.get("c29_max_probe_x", 204.0))
+        min_y = float(cfg.get("c29_min_probe_y", 26.0))
+        max_y = float(cfg.get("c29_max_probe_y", 204.0))
+        gx = max(3, min(9, int(cfg.get("c29_grid_x", 5))))
+        gy = max(3, min(9, int(cfg.get("c29_grid_y", 5))))
+
+        l_val = max(min_x, float(bbox["minx"]) - margin)
+        r_val = min(max_x, float(bbox["maxx"]) + margin)
+        f_val = max(min_y, float(bbox["miny"]) - margin)
+        b_val = min(max_y, float(bbox["maxy"]) + margin)
+
+        # Ensure minimum 40mm span inside probe bounds so mesh grid stays well-conditioned
+        if r_val - l_val < 40.0:
+            mid_x = max(min_x + 20.0, min(max_x - 20.0, 0.5 * (l_val + r_val)))
+            l_val = max(min_x, mid_x - 20.0)
+            r_val = min(max_x, mid_x + 20.0)
+        if b_val - f_val < 40.0:
+            mid_y = max(min_y + 20.0, min(max_y - 20.0, 0.5 * (f_val + b_val)))
+            f_val = max(min_y, mid_y - 20.0)
+            b_val = min(max_y, mid_y + 20.0)
+
+        inserted = [
+            f"; MRiscoC Bridge: Siatka adaptacyjna L={l_val:.1f} R={r_val:.1f} F={f_val:.1f} B={b_val:.1f}",
+            f"C29 L{l_val:.1f} R{r_val:.1f} F{f_val:.1f} B{b_val:.1f} X{gx} Y{gy}",
+            "G29 P1 ; sondowanie w obrysie modelu",
+        ]
+        if auto_dismiss:
+            inserted.append("C108 ; zamknij ekran Auto Build Mesh i kontynuuj druk")
+        if auto_save:
+            inserted.append(f"G29 S{auto_save_slot} ; zapisz zmierzona siatke do slotu {auto_save_slot}")
+        inserted.append("G29 A ; aktywacja UBL")
+
+    if not inserted:
+        return lines, {"meshMode": mode, "action": "noop", "insertedLines": []}
+
+    work_lines = list(lines)
+    replaced_static: list[str] = []
+    for idx in static_load_indices:
+        if idx != g28_idx:
+            replaced_static.append(work_lines[idx].rstrip("\r\n"))
+            work_lines[idx] = f"; [MRiscoC Bridge zastapiono] {work_lines[idx].lstrip()}"
+
+    new_lines = work_lines[: g28_idx + 1] + [ln + eol for ln in inserted] + work_lines[g28_idx + 1 :]
+    meta_out: dict[str, Any] = {
+        "meshMode": mode,
+        "action": "replaced_static" if replaced_static else "injected",
+        "insertedLines": inserted,
+    }
+    if replaced_static:
+        meta_out["replacedLines"] = replaced_static
+    return new_lines, meta_out
+
+
+def inject_mriscoc_headers(text: str, meta: dict[str, Any], thumb_block: str) -> str:
+    eol = "\r\n" if "\r\n" in text[:4096] else "\n"
+    existing_lines = text.splitlines(keepends=True)
+
+    header_prefixes = (
+        ";flavor:",
+        ";time:",
+        ";filament used:",
+        ";layer height:",
+        ";minx:",
+        ";miny:",
+        ";minz:",
+        ";maxx:",
+        ";maxy:",
+        ";maxz:",
+        ";postprocessed",
+    )
+    cleaned_lines: list[str] = []
+    for idx, ln in enumerate(existing_lines):
+        if idx < 120 and ln.lstrip().lower().startswith(header_prefixes):
+            continue
+        cleaned_lines.append(ln)
+
+    hdr_items = [
+        ";FLAVOR:Marlin",
+        f";TIME:{int(meta.get('timeSeconds', 0))}",
+        f";Filament used: {float(meta.get('filamentMeters', 0.0)):.5f}m",
+        f";Layer height: {float(meta.get('layerHeight', 0.2)):.3f}",
+        f";MINX:{float(meta.get('minx', 0.0)):.2f}",
+        f";MINY:{float(meta.get('miny', 0.0)):.2f}",
+        f";MINZ:{float(meta.get('minz', 0.0)):.2f}",
+        f";MAXX:{float(meta.get('maxx', 0.0)):.2f}",
+        f";MAXY:{float(meta.get('maxy', 0.0)):.2f}",
+        f";MAXZ:{float(meta.get('maxz', 0.0)):.2f}",
+        ";POSTPROCESSED",
+    ]
+    hdr_block = eol.join(hdr_items) + eol
+    if thumb_block and eol != "\n":
+        thumb_block = thumb_block.replace("\n", eol)
+
+    # Keep OrcaSlicer ; generated by ... comment on line 0 if present so slicer heuristics work too
+    if cleaned_lines and cleaned_lines[0].lstrip().lower().startswith("; generated by"):
+        return cleaned_lines[0] + hdr_block + thumb_block + "".join(cleaned_lines[1:])
+    return hdr_block + thumb_block + "".join(cleaned_lines)
+
+
+def postprocess_mriscoc_gcode(
+    source: str,
+    raw_cfg: dict[str, Any] | None = None,
+    *,
+    is_text: bool = False,
+    in_place: bool = True,
+) -> dict[str, Any]:
+    cfg = sanitize_pipeline_config(raw_cfg) if raw_cfg is not None else _get_shared_pipeline_config()
+    if is_text:
+        orig_text = source
+        source_name = "buffer.gcode"
+    else:
+        source_name = os.path.basename(source)
+        with open(source, "r", encoding="utf-8", errors="replace") as fh:
+            orig_text = fh.read()
+
+    orig_bytes = len(orig_text.encode("utf-8"))
+    lines = orig_text.splitlines(keepends=True)
+    bbox = compute_gcode_print_bbox(lines)
+
+    warnings: list[str] = []
+    thumb_info: dict[str, Any] = {"found": 0, "hasJpg": False, "hasPng": False, "selected": None, "thumbBlock": "", "warnings": []}
+
+    work_text = orig_text
+    if cfg["format_thumbnails"]:
+        work_text, thumb_info = format_mriscoc_thumbnails(work_text, strip_non_jpg=True)
+        warnings.extend(thumb_info.get("warnings", []))
+    else:
+        found = inspect_gcode_thumbnails(work_text)
+        thumb_info["found"] = len(found)
+        thumb_info["hasJpg"] = any(b["format"] == "JPG" for b in found)
+        thumb_info["hasPng"] = any(b["format"] in ("PNG", "QOI") for b in found)
+
+    work_lines = work_text.splitlines(keepends=True)
+    work_lines, mesh_info = apply_mriscoc_start_automation(work_lines, bbox, cfg)
+    if mesh_info.get("warning"):
+        warnings.append(str(mesh_info["warning"]))
+    work_text = "".join(work_lines)
+
+    if cfg["inject_metadata"]:
+        work_text = inject_mriscoc_headers(work_text, bbox, str(thumb_info.get("thumbBlock", "")))
+    elif thumb_info.get("thumbBlock"):
+        work_text = str(thumb_info["thumbBlock"]) + work_text
+
+    final_bytes = len(work_text.encode("utf-8"))
+    modified = (work_text != orig_text) and bool(cfg.get("enabled", True))
+    out_text = work_text if cfg.get("enabled", True) else orig_text
+
+    if not is_text and in_place and modified:
+        with open(source, "r+", encoding="utf-8", errors="replace") as fh:
+            fh.seek(0)
+            fh.write(out_text)
+            fh.truncate()
+
+    report = {
+        "fileName": source_name,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "enabled": bool(cfg.get("enabled", True)),
+        "modified": modified,
+        "origBytes": orig_bytes,
+        "finalBytes": final_bytes if modified else orig_bytes,
+        "bbox": bbox,
+        "thumbnail": thumb_info.get("selected"),
+        "thumbnailsFound": thumb_info.get("found", 0),
+        "hasJpg": bool(thumb_info.get("hasJpg", False)),
+        "hasPng": bool(thumb_info.get("hasPng", False)),
+        "mesh": mesh_info,
+        "warnings": warnings,
+    }
+    return {
+        "ok": True,
+        "modified": modified,
+        "report": report,
+        "gcode": None if (not is_text and in_place) else out_text,
+    }
+
+
 class BridgeHttpError(Exception):
     """Blad HTTP zwrocony przez REST API mostka."""
 
@@ -1042,30 +1982,23 @@ class BridgeHttpClient:
             if self._resolved_host == failed_host:
                 self._resolved_host = ""
 
-    def request_json(
+    def _send_http(
         self,
         method: str,
         path: str,
-        payload: dict[str, Any] | None = None,
-        timeout: float = 5.0,
+        body: bytes | None,
+        headers: dict[str, str],
+        timeout: float,
     ) -> tuple[int, Any]:
-        body: bytes | None = None
-        headers = {"Accept": "application/json"}
-        if payload is not None:
-            body = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-
         candidates = self._candidate_hosts()
         last_net_err: Exception | None = None
 
         for idx, base in enumerate(candidates):
-            # Przy probie zimnego mDNS z dostepnym fallbackiem ograniczamy czas oczekiwania
             has_next = idx + 1 < len(candidates)
             req_timeout = min(timeout, 3.5) if (has_next and base.endswith(".local")) else timeout
-            url = f"{base}{path}"
-            req = urllib.request.Request(url, data=body, headers=headers, method=method)
+            req = urllib.request.Request(f"{base}{path}", data=body, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=req_timeout) as resp:
+                with _DIRECT_HTTP_OPENER.open(req, timeout=req_timeout) as resp:
                     raw = resp.read().decode("utf-8", errors="replace").strip()
                     self._mark_working(base)
                     data = json.loads(raw) if raw else None
@@ -1089,6 +2022,20 @@ class BridgeHttpClient:
                 last_net_err = exc
 
         raise BridgeConnectionError(str(last_net_err or "Brak połączenia z mostkiem"))
+
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        timeout: float = 5.0,
+    ) -> tuple[int, Any]:
+        body: bytes | None = None
+        headers = {"Accept": "application/json"}
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        return self._send_http(method, path, body, headers, timeout)
 
     def get_status(self) -> dict[str, Any]:
         _, data = self.request_json("GET", "/api/bridge/status", timeout=4.0)
@@ -1210,6 +2157,50 @@ class BridgeHttpClient:
         if isinstance(data, dict) and "filterTemp" in data:
             return bool(data["filterTemp"])
         return bool(filter_temp)
+
+    def set_bft_enabled(self, enabled: bool) -> dict[str, Any]:
+        _, data = self.request_json(
+            "POST",
+            "/api/bridge/bft",
+            payload={"enabled": bool(enabled)},
+            timeout=5.0,
+        )
+        return data if isinstance(data, dict) else {}
+
+    def upload_sd_file(
+        self,
+        filename: str,
+        content: bytes,
+        start_print: bool = False,
+        timeout_s: float = 180.0,
+    ) -> dict[str, Any]:
+        clean_name = os.path.basename(str(filename or "print.gcode").strip()) or "print.gcode"
+        boundary = f"----MRiscoCUpload{uuid.uuid4().hex}"
+        safe_hdr_name = clean_name.replace('"', "_").replace("\r", "").replace("\n", "")
+        parts = [
+            f"--{boundary}\r\n".encode("ascii"),
+            b'Content-Disposition: form-data; name="select"\r\n\r\nfalse\r\n',
+            f"--{boundary}\r\n".encode("ascii"),
+            (
+                f'Content-Disposition: form-data; name="print"\r\n\r\n'
+                f'{"true" if start_print else "false"}\r\n'
+            ).encode("ascii"),
+            f"--{boundary}\r\n".encode("ascii"),
+            (
+                f'Content-Disposition: form-data; name="file"; filename="{safe_hdr_name}"\r\n'
+                f"Content-Type: application/octet-stream\r\n\r\n"
+            ).encode("utf-8"),
+            content,
+            f"\r\n--{boundary}--\r\n".encode("ascii"),
+        ]
+        body = b"".join(parts)
+        headers = {
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(len(body)),
+            "Accept": "application/json",
+        }
+        _, data = self._send_http("POST", "/api/files/local", body, headers, timeout_s)
+        return data if isinstance(data, dict) else {"done": True}
 
 
 PANEL_HTML = r"""<!DOCTYPE html>
@@ -1637,6 +2628,63 @@ PANEL_HTML = r"""<!DOCTYPE html>
     border-radius: 4px;
     cursor: pointer;
   }
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 12, 18, 0.82);
+    z-index: 9999;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-box {
+    width: min(940px, 96vw);
+    max-height: 92vh;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+  .modal-head, .modal-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--card-border);
+  }
+  .modal-foot {
+    border-bottom: none;
+    border-top: 1px solid var(--card-border);
+    justify-content: flex-end;
+  }
+  .modal-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: auto;
+  }
+  #gcodePreviewBox {
+    width: 100%;
+    min-height: 290px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    background: var(--input-bg);
+    color: var(--fg);
+    border: 1px solid var(--card-border);
+    border-radius: 6px;
+    padding: 10px;
+    resize: vertical;
+    box-sizing: border-box;
+  }
 </style>
 </head>
 <body>
@@ -1695,6 +2743,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <button class="tab-btn" id="tabBtn-kinematics" onclick="switchTab('kinematics')">Kinematyka (C100–C125)</button>
     <button class="tab-btn" id="tabBtn-lcd" onclick="switchTab('lcd')">Motywy LCD (C11)</button>
     <button class="tab-btn" id="tabBtn-sd" onclick="switchTab('sd')">Karta SD</button>
+    <button class="tab-btn" id="tabBtn-slicing" onclick="switchTab('slicing')">Slicing i Miniatury</button>
     <button class="tab-btn" id="tabBtn-console" onclick="switchTab('console')">Konsola i Backup C10</button>
   </div>
 
@@ -2320,6 +3369,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
         <span class="stat-pill" id="sdCountPill">Pliki SD: --</span>
         <span class="stat-pill" id="sdMediaPill">Karta SD: --</span>
         <span class="stat-pill" id="sdSpoolPill">Bufor hybrydowy: PSRAM &le; 6 MB | LittleFS &gt; 6 MB</span>
+        <span class="stat-pill" id="sdBftPill">Transfer SD: sprawdzanie BFT (M28 B1)...</span>
       </div>
 
       <div id="sdWarnBox" class="warn-box" style="display:none;"></div>
@@ -2393,6 +3443,162 @@ PANEL_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
   </div>
+
+  <!-- TAB 8: SLICING PIPELINE, MINIATURY JPG I BFT -->
+  <div id="tab-slicing" class="tab-panel">
+    <div class="grid2">
+      <div class="card">
+        <div class="header-top">
+          <div>
+            <div class="section-title" style="margin:0;">Binarny transfer SD (BFT M28 B1) i możliwości Marlina</div>
+            <div class="sub">Wykryte automatycznie z <code>M115</code> po połączeniu USB. Tryb BFT chroni miniatury JPEG i komentarze przed obcięciem w trakcie transferu.</div>
+          </div>
+          <span class="badge warn" id="slicingBftBadge">BFT: sprawdzanie...</span>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <span class="stat-pill" id="slicingCapsPill">Cap:BINARY_FILE_TRANSFER: -- | PROUI_AML: --</span>
+          <span class="stat-pill" id="slicingLastXferPill">Ostatni transfer SD: brak</span>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <label class="row" style="margin:0;cursor:pointer;font-size:12px;">
+            <input type="checkbox" id="bftEnableChk" checked onchange="toggleBridgeBft(this.checked)">
+            Używaj binarnego transferu BFT (<code>M28 B1</code>) podczas uploadu na SD (zalecane)
+          </label>
+          <button class="sec" onclick="postAction('refresh')">Odśwież status</button>
+        </div>
+        <div class="sub" style="margin-top:8px;">
+          Wskazówka dla OrcaSlicer &rarr; <strong>Ustawienia drukarki &rarr; Informacje podstawowe</strong>:
+          ustaw <code>Miniatury G-code: 230x180</code> oraz <code>Format miniatur: JPG</code> (&lt; 20 KB), aby ekran LCD Ender 3 V2 pokazywał podgląd modelu.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="header-top">
+          <div>
+            <div class="section-title" style="margin:0;">SlicingPipeline (Etap 6): Nagłówki MRiscoC i Adaptive Mesh</div>
+            <div class="sub">Współdzielona konfiguracja post-procesora (<code>psGCodePostProcess</code> oraz tryb CLI <code>--postprocess</code>). Nigdy nie wywołuje <code>M500</code>.</div>
+          </div>
+          <button class="sec" onclick="syncPipelineFromM503()">Pobierz granice C29 z M503</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="plEnabledChk" checked> Aktywuj post-procesor
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="plThumbChk" checked> Konwertuj <code>thumbnail_JPG</code> &rarr; <code>thumbnail</code> (usuń PNG)
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="plMetaChk" checked> Wstrzyknij <code>;TIME / ;Filament / ;MINX..MAXZ</code>
+          </label>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="plAutoDismissChk" checked> Zamknij ekran Auto Build Mesh po <code>G29 P1</code> i kontynuuj (<code>C108</code>)
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="plReplaceLoadChk"> Zastąp statyczne ładowanie (<code>G29 L / M420</code>) wybranym trybem
+          </label>
+        </div>
+        <div class="row" style="margin-top:6px;align-items:center;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="plAutoSaveChk"> Zapisz siatkę przed kontynuacją (<code>G29 S&lt;slot&gt;</code>)
+          </label>
+          <label style="font-size:11px;color:var(--muted);">Slot zapisu:</label>
+          <input id="plAutoSaveSlot" type="number" min="0" max="6" value="6" style="width:54px;">
+          <span class="sub">Uwaga: auto-zapis zużywa pamięć Flash płyty; dla <code>C29 A</code> użyj slotu pomocniczego (np. 6), aby nie nadpisać pełnej siatki ze slotu 0.</span>
+        </div>
+        <div class="form-grid" style="margin-top:10px;grid-template-columns:1.6fr 0.7fr 0.7fr 0.7fr 0.7fr;">
+          <div class="field">
+            <label for="plMeshMode">Poziomowanie po <code>G28</code></label>
+            <select id="plMeshMode">
+              <option value="none">Brak modyfikacji start G-code</option>
+              <option value="ubl_load">UBL Load + Tilt (G29 L&lt;slot&gt; + A + J)</option>
+              <option value="aml_c29a">MRiscoC AML 2.0 (C29 A + G29 P1 + G29 A)</option>
+              <option value="adaptive_c29">Siatka adaptacyjna pod obrys (C29 L/R/F/B + G29 P1)</option>
+            </select>
+          </div>
+          <div class="field"><label for="plSlot">Slot UBL</label><input id="plSlot" type="number" min="0" max="6" value="0"></div>
+          <div class="field"><label for="plMargin">Margines mm</label><input id="plMargin" type="number" min="0" max="40" step="0.5" value="5"></div>
+          <div class="field"><label for="plGridX">Siatka X</label><input id="plGridX" type="number" min="3" max="9" value="5"></div>
+          <div class="field"><label for="plGridY">Siatka Y</label><input id="plGridY" type="number" min="3" max="9" value="5"></div>
+        </div>
+        <div class="form-grid" style="margin-top:8px;grid-template-columns:repeat(4,minmax(70px,1fr));">
+          <div class="field"><label for="plMinX">C29 min L</label><input id="plMinX" type="number" step="0.5" value="26"></div>
+          <div class="field"><label for="plMaxX">C29 max R</label><input id="plMaxX" type="number" step="0.5" value="204"></div>
+          <div class="field"><label for="plMinY">C29 min F</label><input id="plMinY" type="number" step="0.5" value="26"></div>
+          <div class="field"><label for="plMaxY">C29 max B</label><input id="plMaxY" type="number" step="0.5" value="204"></div>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <button onclick="savePipelineConfig()">Zapisz konfigurację post-procesora</button>
+          <button class="sec" onclick="copyCliCmd()">Kopiuj komendę CLI post-procesora</button>
+        </div>
+        <div id="plCliHint" class="sub" style="margin-top:6px;word-break:break-all;"></div>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:12px;">
+      <div class="card">
+        <div class="section-title">Inspektor, formatowanie i wysyłka pliku .gcode na kartę SD</div>
+        <div class="row">
+          <input id="gcodeFileInput" type="file" accept=".gcode,.gco" style="max-width:340px;" onchange="onGcodeFileSelected(this)">
+          <button id="gcodeInspectBtn" class="sec" onclick="runGcodePipelineAction('inspect')" disabled>Przelicz i sprawdź</button>
+          <button id="gcodeDownloadBtn" class="sec" onclick="runGcodePipelineAction('preview')" disabled>Podgląd i zapisz .gcode</button>
+          <button id="gcodeUploadBtn" class="ok" onclick="runGcodePipelineAction('upload_sd', false)" disabled>Wyślij na SD (BFT)</button>
+          <button id="gcodeUploadPrintBtn" class="warn" onclick="runGcodePipelineAction('upload_sd', true)" disabled>Wyślij i drukuj</button>
+        </div>
+        <div class="row" style="margin-top:10px;align-items:flex-start;">
+          <div style="width:234px;min-height:184px;background:var(--input-bg);border:1px solid var(--card-border);border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+            <img id="gcodeThumbImg" alt="Podgląd miniatury JPEG" style="display:none;max-width:230px;max-height:180px;">
+            <span id="gcodeThumbPlaceholder" class="sub" style="padding:12px;text-align:center;">Brak podglądu JPEG 230×180</span>
+          </div>
+          <div style="flex:1;min-width:220px;">
+            <div class="stat-pill" id="gcodeThumbPill" style="display:inline-block;margin-bottom:6px;">Miniatura: --</div>
+            <div id="gcodeMetaSummary" class="sub" style="line-height:1.55;">Wybierz plik <code>.gcode</code> wyeksportowany z OrcaSlicer, aby zweryfikować miniaturę JPEG (&lt; 20 KB), nagłówki MRiscoC i obrys modelu, a następnie wysłać go przez <code>M28 B1</code>.</div>
+            <div id="gcodeWarnBox" class="sub" style="color:var(--warn-fg);margin-top:6px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Ostatni raport automatycznego SlicingPipeline</div>
+        <div id="lastPipelineSummary" class="sub" style="line-height:1.55;">Brak zarejestrowanego przebiegu <code>psGCodePostProcess</code> w tej sesji. Po pocięciu modelu w OrcaSlicer lub uruchomieniu inspektora pojawi się tutaj pełny raport (obrys, miniatura, wstrzyknięty kod G29/C29).</div>
+        <pre id="lastPipelineDetails" style="margin-top:8px;padding:10px;background:var(--panel-alt);border:1px solid var(--card-border);border-radius:6px;font-size:11px;max-height:180px;overflow:auto;display:none;"></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL PODGLADU I ZAPISU SFORMATOWANEGO .GCODE (BEZ OPUSZCZANIA OKNA PLUGINU) -->
+<div id="gcodePreviewModal" class="modal-backdrop" onclick="if (event.target === this) closeGcodePreviewModal();">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="gcodeModalTitle">
+    <div class="modal-head">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div class="section-title" id="gcodeModalTitle" style="margin:0;">Podgląd i zapis sformatowanego pliku G-code</div>
+        <span class="stat-pill" id="gcodeModalMetaPill">--</span>
+      </div>
+      <button class="sec" onclick="closeGcodePreviewModal()">&times; Zamknij i wróć</button>
+    </div>
+    <div class="modal-body">
+      <div class="row" style="align-items:center;flex-wrap:wrap;">
+        <label for="gcodeSavePathInput" style="font-size:12px;font-weight:600;">Ścieżka zapisu:</label>
+        <input id="gcodeSavePathInput" type="text" class="grow" placeholder="/Users/.../Downloads/model.gcode">
+        <button class="sec" id="gcodePickPathBtn" onclick="pickGcodeSavePath()">Wybierz ścieżkę...</button>
+        <button class="ok" id="gcodeSaveDiskBtn" onclick="saveFormattedGcodeToDisk()">Zapisz .gcode na dysk</button>
+      </div>
+      <div class="row" style="margin-top:0;align-items:center;">
+        <span class="sub">Szybkie foldery:</span>
+        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('downloads')">Pobrane (Downloads)</button>
+        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('desktop')">Biurko (Desktop)</button>
+        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('documents')">Dokumenty (Documents)</button>
+      </div>
+      <div id="gcodeSaveStatus" class="sub" style="min-height:16px;"></div>
+      <textarea id="gcodePreviewBox" readonly placeholder="Podgląd sformatowanego kodu G-code..."></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="ok" onclick="saveFormattedGcodeToDisk()">Zapisz .gcode na dysk</button>
+      <button class="sec" onclick="closeGcodePreviewModal()">Zamknij i wróć do okna pluginu</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -2421,6 +3627,14 @@ PANEL_HTML = r"""<!DOCTYPE html>
   let bannerSource = "";
   let bridgeWasOffline = false;
   let lastBridgeErr = "";
+  let pipelineCfgState = null;
+  let gcodeSelectedFile = null;
+  let gcodeUploadState = { id: "", uploaded: false };
+  let cliPostprocessCmd = "";
+  let defaultSaveDirs = {};
+  let gcodeModalUploadId = "";
+  let gcodeModalInlineText = "";
+  let gcodeModalFileName = "formatted.gcode";
 
   function postAction(type, data) {
     const payload = Object.assign({ type: type }, data || {});
@@ -2453,7 +3667,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
 
   window.switchTab = function (tabId) {
-    ["main", "level", "thermal", "kinematics", "lcd", "sd", "console"].forEach(function (id) {
+    ["main", "level", "thermal", "kinematics", "lcd", "sd", "slicing", "console"].forEach(function (id) {
       document.getElementById("tabBtn-" + id).classList.toggle("active", id === tabId);
       document.getElementById("tab-" + id).classList.toggle("active", id === tabId);
     });
@@ -3680,17 +4894,20 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const fsTotalMb = (Number(st.fsTotal || 0) / 1048576).toFixed(2);
     const rssi = st.wifiRssi ? (st.wifiRssi + " dBm") : "--";
     const activeHost = msg.effectiveHost || msg.configuredHost || "--";
-    const lastSpool = (st.lastSpoolSource && st.lastSpoolSource !== "none") ? (" (" + st.lastSpoolSource + ")") : "";
+    const lastSpool = (st.lastSpoolSource && st.lastSpoolSource !== "none") ? (" (" + st.lastSpoolSource + ((st.lastTransferMode && st.lastTransferMode !== "none") ? ("/" + String(st.lastTransferMode).toUpperCase()) : "") + ")") : "";
+    const bftLabel = st.bftDetected ? (st.bftSupported ? (st.bftEnabled ? "BFT M28 B1" : "ASCII M28") : "Brak BFT") : "M115 ?";
     sysMeta.textContent =
       "Host: " + activeHost +
       " | FW: " + (st.fwVersion || "--") +
       " | Wi-Fi: " + rssi +
+      " | " + bftLabel +
       " | PSRAM: " + psramMb + " MB" +
       " | FS: " + fsFreeMb + "/" + fsTotalMb + " MB" +
       " | Resend: " + (st.resendTotal || 0) + lastSpool +
       " | USB Drop/Err: " + (st.usbRxDrop || 0) + "/" + (st.usbRxErr || 0);
     document.getElementById("sdSpoolPill").textContent =
       "Bufor hybrydowy: PSRAM \u2264 6 MB | LittleFS > 6 MB (wolne: " + fsFreeMb + " MB)";
+    updateBftStatusUi(st);
     renderSdButtonsState();
 
     const bridgeErr = st.lastError ? String(st.lastError) : "";
@@ -4053,11 +5270,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   window.downloadC11 = function () {
     const txt = document.getElementById("c11Box").value;
     if (!txt) return;
-    const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "theme_c11.gco";
-    a.click();
+    openLocalTextSaveModal("theme_c11.gco", txt);
   };
   window.exportC10 = function () { postAction("export_c10"); };
   window.copyC10 = function () {
@@ -4074,11 +5287,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   window.downloadC10 = function () {
     const txt = document.getElementById("c10Box").value;
     if (!txt) { showBanner("Najpierw wygeneruj backup C10.", "err"); return; }
-    const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "backup_eeprom_c10.gco";
-    a.click();
+    openLocalTextSaveModal("backup_eeprom_c10.gco", txt);
   };
   window.confirmSaveEeprom = function () {
     if (!confirm("Czy na pewno zapisać wszystkie bieżące nastawy RAM na stałe do pamięci EEPROM drukarki (M500)?")) return;
@@ -4317,6 +5526,362 @@ PANEL_HTML = r"""<!DOCTYPE html>
     drawLcdPreviewCanvas();
   });
 
+  /* ===================== ETAP 6: SLICING PIPELINE, MINIATURY JPG I BFT ===================== */
+  function updateBftStatusUi(st) {
+    const badge = document.getElementById("slicingBftBadge");
+    const sdBft = document.getElementById("sdBftPill");
+    const capsPill = document.getElementById("slicingCapsPill");
+    const lastPill = document.getElementById("slicingLastXferPill");
+    const chk = document.getElementById("bftEnableChk");
+    if (!badge) return;
+
+    const detected = !!st.bftDetected;
+    const supported = !!st.bftSupported;
+    const enabled = (typeof st.bftEnabled === "boolean") ? st.bftEnabled : true;
+    const aml = !!st.amlSupported;
+
+    if (chk && document.activeElement !== chk) {
+      chk.checked = enabled;
+      chk.disabled = !!st.sdBusy;
+    }
+
+    if (!st.connected) {
+      badge.textContent = "Drukarka Offline";
+      badge.className = "badge err";
+      if (sdBft) sdBft.textContent = "Transfer SD: Drukarka Offline";
+    } else if (!detected) {
+      badge.textContent = "BFT: Oczekiwanie na M115";
+      badge.className = "badge warn";
+      if (sdBft) sdBft.textContent = "Transfer SD: Sprawdzanie M115...";
+    } else if (!supported) {
+      badge.textContent = "ASCII M28 (brak BFT w FW)";
+      badge.className = "badge warn";
+      if (sdBft) sdBft.textContent = "Transfer SD: ASCII M28 (brak BFT)";
+    } else if (enabled) {
+      badge.textContent = "BFT M28 B1: Aktywny";
+      badge.className = "badge ok";
+      if (sdBft) sdBft.textContent = "Transfer SD: Binarny BFT (M28 B1)";
+    } else {
+      badge.textContent = "BFT: Wyłączony (ASCII M28)";
+      badge.className = "badge warn";
+      if (sdBft) sdBft.textContent = "Transfer SD: Tryb ASCII (M28)";
+    }
+
+    if (capsPill) {
+      capsPill.textContent =
+        "Cap:BINARY_FILE_TRANSFER: " + (detected ? (supported ? "1" : "0") : "?") +
+        " | PROUI_AML: " + (detected ? (aml ? "1" : "0") : "?");
+    }
+    if (lastPill) {
+      if (Number(st.lastTransferBytes || 0) > 0) {
+        const modeTxt = String(st.lastTransferMode || "ascii").toUpperCase();
+        const kb = (Number(st.lastTransferBytes || 0) / 1024).toFixed(1);
+        const kbps = Number(st.lastTransferKbps || 0).toFixed(2);
+        lastPill.textContent = "Ostatni transfer SD: " + modeTxt + " | " + kb + " KB @ " + kbps + " KB/s (Resend: " + (st.lastResendCount || 0) + ")";
+      } else {
+        lastPill.textContent = "Ostatni transfer SD: brak";
+      }
+    }
+  }
+
+  window.toggleBridgeBft = function (enabled) {
+    postAction("set_bft", { enabled: !!enabled });
+  };
+
+  function applyPipelineConfigToForm(cfg) {
+    if (!cfg || typeof cfg !== "object") return;
+    pipelineCfgState = cfg;
+    document.getElementById("plEnabledChk").checked = !!cfg.enabled;
+    document.getElementById("plThumbChk").checked = cfg.format_thumbnails !== false;
+    document.getElementById("plMetaChk").checked = cfg.inject_metadata !== false;
+    document.getElementById("plAutoDismissChk").checked = cfg.auto_dismiss_mesh_viewer !== false;
+    document.getElementById("plAutoSaveChk").checked = !!cfg.auto_save_mesh;
+    document.getElementById("plAutoSaveSlot").value = cfg.auto_save_mesh_slot ?? 6;
+    document.getElementById("plReplaceLoadChk").checked = !!cfg.replace_existing_load;
+    document.getElementById("plMeshMode").value = cfg.mesh_mode || "none";
+    document.getElementById("plSlot").value = cfg.ubl_slot ?? 0;
+    document.getElementById("plMargin").value = cfg.c29_margin ?? 5.0;
+    document.getElementById("plGridX").value = cfg.c29_grid_x ?? 5;
+    document.getElementById("plGridY").value = cfg.c29_grid_y ?? 5;
+    document.getElementById("plMinX").value = cfg.c29_min_probe_x ?? 26.0;
+    document.getElementById("plMaxX").value = cfg.c29_max_probe_x ?? 204.0;
+    document.getElementById("plMinY").value = cfg.c29_min_probe_y ?? 26.0;
+    document.getElementById("plMaxY").value = cfg.c29_max_probe_y ?? 204.0;
+    if (cfg.last_report) renderPipelineReport(cfg.last_report);
+  }
+
+  window.savePipelineConfig = function () {
+    postAction("save_pipeline_config", {
+      config: {
+        enabled: document.getElementById("plEnabledChk").checked,
+        format_thumbnails: document.getElementById("plThumbChk").checked,
+        inject_metadata: document.getElementById("plMetaChk").checked,
+        auto_dismiss_mesh_viewer: document.getElementById("plAutoDismissChk").checked,
+        auto_save_mesh: document.getElementById("plAutoSaveChk").checked,
+        auto_save_mesh_slot: Number(document.getElementById("plAutoSaveSlot").value ?? 6),
+        replace_existing_load: document.getElementById("plReplaceLoadChk").checked,
+        mesh_mode: document.getElementById("plMeshMode").value,
+        ubl_slot: Number(document.getElementById("plSlot").value || 0),
+        c29_margin: Number(document.getElementById("plMargin").value || 5),
+        c29_grid_x: Number(document.getElementById("plGridX").value || 5),
+        c29_grid_y: Number(document.getElementById("plGridY").value || 5),
+        c29_min_probe_x: Number(document.getElementById("plMinX").value || 26),
+        c29_max_probe_x: Number(document.getElementById("plMaxX").value || 204),
+        c29_min_probe_y: Number(document.getElementById("plMinY").value || 26),
+        c29_max_probe_y: Number(document.getElementById("plMaxY").value || 204),
+      }
+    });
+  };
+
+  window.syncPipelineFromM503 = function () {
+    const lVal = document.getElementById("c29L").value;
+    const rVal = document.getElementById("c29R").value;
+    const fVal = document.getElementById("c29F").value;
+    const bVal = document.getElementById("c29B").value;
+    const xVal = document.getElementById("c29X").value;
+    const yVal = document.getElementById("c29Y").value;
+    if (lVal !== "" && rVal !== "" && fVal !== "" && bVal !== "") {
+      document.getElementById("plMinX").value = lVal;
+      document.getElementById("plMaxX").value = rVal;
+      document.getElementById("plMinY").value = fVal;
+      document.getElementById("plMaxY").value = bVal;
+      if (xVal !== "") document.getElementById("plGridX").value = xVal;
+      if (yVal !== "") document.getElementById("plGridY").value = yVal;
+      showBanner("Skopiowano granice sondy C29 z M503 — kliknij „Zapisz konfigurację post-procesora”.", "ok");
+    } else {
+      postAction("load_m503", { withMesh: false });
+      showBanner("Brak wczytanych parametrów M503 — odpytuję drukarkę...", "info");
+    }
+  };
+
+  window.copyCliCmd = function () {
+    if (!cliPostprocessCmd) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(cliPostprocessCmd).then(function () {
+        showBanner("Skopiowano polecenie post-procesora CLI do schowka.", "ok");
+      });
+    } else {
+      showBanner("Polecenie CLI: " + cliPostprocessCmd, "info");
+    }
+  };
+
+  function setGcodeActionButtonsEnabled(enabled) {
+    ["gcodeInspectBtn", "gcodeDownloadBtn", "gcodeUploadBtn", "gcodeUploadPrintBtn"].forEach(function (id) {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = !enabled;
+    });
+  }
+
+  window.onGcodeFileSelected = function (inputEl) {
+    const f = inputEl && inputEl.files && inputEl.files[0] ? inputEl.files[0] : null;
+    gcodeSelectedFile = f;
+    gcodeUploadState = { id: "", uploaded: false };
+    if (!f) {
+      setGcodeActionButtonsEnabled(false);
+      return;
+    }
+    setGcodeActionButtonsEnabled(true);
+    document.getElementById("gcodeMetaSummary").textContent =
+      "Wybrano plik: " + f.name + " (" + formatSdBytes(f.size) + ") — wczytywanie i analiza...";
+    runGcodePipelineAction("inspect");
+  };
+
+  window.runGcodePipelineAction = async function (action, startPrint) {
+    if (!gcodeSelectedFile) {
+      showBanner("Najpierw wybierz plik .gcode.", "warn");
+      return;
+    }
+    if (action === "upload_sd" && startPrint && !confirm("Wysłać sformatowany plik G-code na kartę SD i NATYCHMIAST rozpocząć wydruk?")) {
+      return;
+    }
+    setGcodeActionButtonsEnabled(false);
+    try {
+      if (!gcodeUploadState.uploaded) {
+        const text = await gcodeSelectedFile.text();
+        const uploadId = "gc_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+        const chunkLen = 350000;
+        const totalChunks = Math.max(1, Math.ceil(text.length / chunkLen));
+        for (let idx = 0; idx < totalChunks; idx++) {
+          postAction("gcode_chunk", {
+            uploadId: uploadId,
+            index: idx,
+            total: totalChunks,
+            data: text.slice(idx * chunkLen, (idx + 1) * chunkLen),
+          });
+        }
+        gcodeUploadState = { id: uploadId, uploaded: true };
+      }
+      postAction("gcode_action", {
+        uploadId: gcodeUploadState.id,
+        fileName: gcodeSelectedFile.name,
+        action: action,
+        startPrint: !!startPrint,
+      });
+    } catch (err) {
+      showBanner("Błąd odczytu pliku G-code: " + err, "err");
+      setGcodeActionButtonsEnabled(true);
+    }
+  };
+
+  function renderGcodeInspectResult(msg) {
+    setGcodeActionButtonsEnabled(!!gcodeSelectedFile);
+    const rep = msg.report || {};
+    const img = document.getElementById("gcodeThumbImg");
+    const ph = document.getElementById("gcodeThumbPlaceholder");
+    const thumbPill = document.getElementById("gcodeThumbPill");
+    const metaEl = document.getElementById("gcodeMetaSummary");
+    const warnEl = document.getElementById("gcodeWarnBox");
+
+    if (rep.thumbnail && rep.thumbnail.previewDataUrl) {
+      img.src = rep.thumbnail.previewDataUrl;
+      img.style.display = "block";
+      ph.style.display = "none";
+      thumbPill.textContent =
+        "Miniatura: JPG " + rep.thumbnail.width + "x" + rep.thumbnail.height +
+        " (" + (rep.thumbnail.bytes / 1024).toFixed(1) + " KB / " +
+        (rep.thumbnail.b64Bytes || "--") + " B Base64)" +
+        (rep.thumbnail.within20Kb ? " [OK <= 25000 B Base64]" : " [ZA DUŻA > 25000 B Base64!]");
+    } else {
+      img.style.display = "none";
+      img.removeAttribute("src");
+      ph.style.display = "block";
+      thumbPill.textContent = rep.hasPng ? "Miniatura: wykryto PNG (niekompatybilna z LCD!)" : "Miniatura: brak JPEG";
+    }
+
+    const b = rep.bbox || {};
+    const tStr = b.timeSeconds ? (Math.floor(b.timeSeconds / 60) + " min " + (b.timeSeconds % 60) + " s") : "--";
+    metaEl.innerHTML =
+      "Plik: <strong>" + (rep.fileName || "--") + "</strong> (" + formatSdBytes(rep.origBytes) + " &rarr; " + formatSdBytes(rep.finalBytes) + ")<br>" +
+      "Czas: <strong>" + tStr + "</strong> | Filament: <strong>" + Number(b.filamentMeters || 0).toFixed(2) + " m</strong> | Warstwa: <strong>" + Number(b.layerHeight || 0.2).toFixed(2) + " mm</strong><br>" +
+      "Obrys modelu: X [" + b.minx + ".." + b.maxx + "] Y [" + b.miny + ".." + b.maxy + "] Z [" + b.minz + ".." + b.maxz + "] mm<br>" +
+      "Start G-code (mesh): <strong>" + ((rep.mesh && rep.mesh.action) || "--") + "</strong>";
+    warnEl.textContent = (rep.warnings && rep.warnings.length > 0) ? rep.warnings.join(" | ") : "";
+    renderPipelineReport(rep);
+  }
+
+  function renderPipelineReport(rep) {
+    if (!rep || typeof rep !== "object") return;
+    const sumEl = document.getElementById("lastPipelineSummary");
+    const preEl = document.getElementById("lastPipelineDetails");
+    if (!sumEl || !preEl) return;
+    const b = rep.bbox || {};
+    const m = rep.mesh || {};
+    const th = rep.thumbnail ? ("JPG " + rep.thumbnail.width + "x" + rep.thumbnail.height + " (" + rep.thumbnail.bytes + " B)") : "brak JPEG";
+    sumEl.innerHTML =
+      "<strong>" + (rep.fileName || "model.gcode") + "</strong> (" + (rep.timestamp || "--") + ")<br>" +
+      "Zmieniono plik: <strong>" + (rep.modified ? "Tak" : "Nie") + "</strong> | Miniatura: <strong>" + th + "</strong><br>" +
+      "Obrys: X[" + b.minx + ".." + b.maxx + "] Y[" + b.miny + ".." + b.maxy + "] | Mesh: <strong>" + (m.meshMode || "none") + " (" + (m.action || "--") + ")</strong>";
+
+    const lines = [];
+    if (m.insertedLines && m.insertedLines.length > 0) {
+      lines.push("Wstrzyknięte linie po G28:");
+      m.insertedLines.forEach(function (l) { lines.push("  " + l); });
+    }
+    if (rep.warnings && rep.warnings.length > 0) {
+      lines.push("Ostrzeżenia:");
+      rep.warnings.forEach(function (w) { lines.push("  - " + w); });
+    }
+    if (lines.length > 0) {
+      preEl.textContent = lines.join("\n");
+      preEl.style.display = "block";
+    } else {
+      preEl.style.display = "none";
+    }
+  }
+
+  function openGcodePreviewModal(msg) {
+    gcodeModalUploadId = msg.uploadId || "";
+    gcodeModalInlineText = (typeof msg.inlineText === "string") ? msg.inlineText : "";
+    gcodeModalFileName = msg.fileName || "formatted.gcode";
+    const metaPill = document.getElementById("gcodeModalMetaPill");
+    const pathInp = document.getElementById("gcodeSavePathInput");
+    const box = document.getElementById("gcodePreviewBox");
+    const stEl = document.getElementById("gcodeSaveStatus");
+    if (metaPill) metaPill.textContent = gcodeModalFileName + " (" + formatSdBytes(msg.bytes || 0) + ")";
+    if (pathInp) pathInp.value = msg.suggestedPath || ((defaultSaveDirs.downloads || "") + "/" + gcodeModalFileName);
+    if (box) box.value = msg.previewText || "";
+    if (stEl) {
+      stEl.style.color = "var(--muted)";
+      stEl.textContent = msg.truncatedPreview
+        ? "Podgląd skrócony (początek i koniec) dla wydajności — zapis na dysk obejmuje 100% pliku."
+        : "Gotowy do zapisu na dysk. Wybierz ścieżkę lub kliknij „Zapisz .gcode na dysk”.";
+    }
+    const modal = document.getElementById("gcodePreviewModal");
+    if (modal) modal.classList.add("open");
+  }
+
+  function openLocalTextSaveModal(fileName, text) {
+    openGcodePreviewModal({
+      uploadId: "",
+      inlineText: text,
+      fileName: fileName,
+      bytes: text.length,
+      suggestedPath: (defaultSaveDirs.downloads || "") ? (defaultSaveDirs.downloads + "/" + fileName) : fileName,
+      previewText: text,
+      truncatedPreview: false,
+    });
+  }
+
+  window.closeGcodePreviewModal = function () {
+    const modal = document.getElementById("gcodePreviewModal");
+    if (modal) modal.classList.remove("open");
+  };
+
+  window.setQuickSaveDir = function (dirKey) {
+    const baseDir = defaultSaveDirs[dirKey] || "";
+    const pathInp = document.getElementById("gcodeSavePathInput");
+    if (!baseDir || !pathInp) return;
+    const curVal = (pathInp.value || "").trim();
+    const slashIdx = curVal.lastIndexOf("/");
+    const namePart = (slashIdx >= 0 && curVal.slice(slashIdx + 1)) ? curVal.slice(slashIdx + 1) : gcodeModalFileName;
+    pathInp.value = baseDir.replace(/\/+$/, "") + "/" + namePart;
+  };
+
+  window.pickGcodeSavePath = function () {
+    const pathInp = document.getElementById("gcodeSavePathInput");
+    const stEl = document.getElementById("gcodeSaveStatus");
+    const pickBtn = document.getElementById("gcodePickPathBtn");
+    if (pickBtn) pickBtn.disabled = true;
+    if (stEl) {
+      stEl.style.color = "var(--muted)";
+      stEl.textContent = "Otwieranie okna wyboru ścieżki macOS...";
+    }
+    postAction("pick_save_path", {
+      currentPath: pathInp ? pathInp.value : "",
+      defaultName: gcodeModalFileName,
+    });
+  };
+
+  window.saveFormattedGcodeToDisk = function () {
+    const pathInp = document.getElementById("gcodeSavePathInput");
+    const targetPath = pathInp ? pathInp.value.trim() : "";
+    if (!targetPath) {
+      showBanner("Podaj docelową ścieżkę zapisu pliku .gcode.", "warn");
+      return;
+    }
+    if (!gcodeModalUploadId && !gcodeModalInlineText) {
+      showBanner("Brak bufora sformatowanego pliku — kliknij najpierw „Podgląd i zapisz .gcode”.", "err");
+      return;
+    }
+    const stEl = document.getElementById("gcodeSaveStatus");
+    const btn = document.getElementById("gcodeSaveDiskBtn");
+    if (btn) btn.disabled = true;
+    if (stEl) {
+      stEl.style.color = "var(--muted)";
+      stEl.textContent = "Zapisywanie pliku na dysk...";
+    }
+    postAction("save_formatted_gcode", {
+      uploadId: gcodeModalUploadId,
+      inlineText: gcodeModalInlineText,
+      fileName: gcodeModalFileName,
+      targetPath: targetPath,
+    });
+  };
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") closeGcodePreviewModal();
+  });
+
   if (window.orca && typeof window.orca.onMessage === "function") {
     window.orca.onMessage(function (msg) {
       if (!msg || typeof msg !== "object") return;
@@ -4542,7 +6107,77 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       if (msg.type === "sd_action_done") {
         sdActionBusy = false;
+        setGcodeActionButtonsEnabled(!!gcodeSelectedFile);
         renderSdButtonsState();
+        return;
+      }
+
+      if (msg.type === "pipeline_config") {
+        if (msg.config) applyPipelineConfigToForm(msg.config);
+        if (msg.saveDirs && typeof msg.saveDirs === "object") defaultSaveDirs = msg.saveDirs;
+        if (msg.cliCmd) {
+          cliPostprocessCmd = msg.cliCmd;
+          const hintEl = document.getElementById("plCliHint");
+          if (hintEl) hintEl.textContent = "CLI Post-processing: " + cliPostprocessCmd;
+        }
+        return;
+      }
+
+      if (msg.type === "pipeline_report") {
+        renderPipelineReport(msg.report);
+        return;
+      }
+
+      if (msg.type === "gcode_inspect_result") {
+        renderGcodeInspectResult(msg);
+        return;
+      }
+
+      if (msg.type === "gcode_preview_ready") {
+        setGcodeActionButtonsEnabled(!!gcodeSelectedFile);
+        openGcodePreviewModal(msg);
+        return;
+      }
+
+      if (msg.type === "gcode_save_path_picked") {
+        const pickBtn = document.getElementById("gcodePickPathBtn");
+        if (pickBtn) pickBtn.disabled = false;
+        const pathInp = document.getElementById("gcodeSavePathInput");
+        const stEl = document.getElementById("gcodeSaveStatus");
+        if (msg.ok && msg.path && pathInp) {
+          pathInp.value = msg.path;
+          if (stEl) {
+            stEl.style.color = "var(--ok-fg)";
+            stEl.textContent = "Wybrano ścieżkę: " + msg.path + " — kliknij „Zapisz .gcode na dysk”.";
+          }
+        } else if (stEl) {
+          stEl.style.color = msg.cancelled ? "var(--muted)" : "var(--warn-fg)";
+          stEl.textContent = msg.cancelled ? "Anulowano wybór okna — wpisz ścieżkę ręcznie lub wybierz szybki folder." : (msg.error || "Nie udało się otworzyć okna dialogowego.");
+        }
+        return;
+      }
+
+      if (msg.type === "gcode_saved_result") {
+        const btn = document.getElementById("gcodeSaveDiskBtn");
+        if (btn) btn.disabled = false;
+        const stEl = document.getElementById("gcodeSaveStatus");
+        if (stEl) {
+          if (msg.ok) {
+            stEl.style.color = "var(--ok-fg)";
+            stEl.textContent = "Zapisano fizycznie na dysk: " + msg.path + " (" + formatSdBytes(msg.bytes || 0) + ")";
+          } else {
+            stEl.style.color = "var(--err-fg)";
+            stEl.textContent = "Błąd zapisu: " + (msg.error || "nieznany błąd");
+          }
+        }
+        return;
+      }
+
+      if (msg.type === "bft_updated") {
+        if (msg.status && typeof msg.status === "object") {
+          Object.assign(lastBridgeStatus, msg.status);
+          updateBftStatusUi(lastBridgeStatus);
+        }
         return;
       }
 
@@ -4635,6 +6270,9 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._sd_files_cache: dict[str, Any] | None = None
         self._last_connected: bool | None = None
         self._last_sd_busy: bool = False
+        self._gcode_chunks: dict[str, dict[str, Any]] = {}
+        self._formatted_files: dict[str, dict[str, Any]] = {}
+        self._last_pushed_report_sig: str = ""
         self._client = BridgeHttpClient(self._host, self._fallback_host)
 
     def get_name(self) -> str:
@@ -4739,6 +6377,20 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "lcdElements": LCD_ELEMENTS,
                 "lcdPresets": LCD_THEME_PRESETS,
             })
+            pl_cfg = _get_shared_pipeline_config()
+            py_exe = _resolve_cli_python()
+            cli_cmd = f'"{py_exe}" "{os.path.abspath(__file__)}" --postprocess'
+            self._safe_post({
+                "type": "pipeline_config",
+                "config": pl_cfg,
+                "cliCmd": cli_cmd,
+                "saveDirs": _default_save_dirs(),
+            })
+            if isinstance(pl_cfg.get("last_report"), dict):
+                rep = pl_cfg["last_report"]
+                with self._state_lock:
+                    self._last_pushed_report_sig = f"{rep.get('timestamp', '')}|{rep.get('fileName', '')}"
+                self._safe_post({"type": "pipeline_report", "report": rep})
             self._safe_post({"type": "temp_history", "points": history})
             if cached_m503 is not None:
                 self._safe_post({"type": "m503_data", "data": cached_m503})
@@ -4901,6 +6553,30 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 str(payload.get("path", "")),
                 str(payload.get("longPath", "")),
             )
+            return
+
+        if msg_type == "set_bft":
+            self._spawn_worker(self._handle_set_bft, bool(payload.get("enabled", True)))
+            return
+
+        if msg_type == "save_pipeline_config":
+            self._spawn_worker(self._handle_save_pipeline_config, payload.get("config"))
+            return
+
+        if msg_type == "gcode_chunk":
+            self._handle_gcode_chunk(payload)
+            return
+
+        if msg_type == "gcode_action":
+            self._spawn_worker(self._handle_gcode_action, payload)
+            return
+
+        if msg_type == "pick_save_path":
+            self._spawn_worker(self._handle_pick_save_path, payload)
+            return
+
+        if msg_type == "save_formatted_gcode":
+            self._spawn_worker(self._handle_save_formatted_gcode, payload)
             return
 
     def _run_calib_steps(
@@ -6011,6 +7687,246 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             refresh_after=True,
         )
 
+    def _handle_set_bft(self, enabled: bool) -> None:
+        try:
+            res = self._client.set_bft_enabled(enabled)
+            self._safe_post({"type": "bft_updated", "status": res})
+            state_lbl = "włączony (M28 B1)" if res.get("bftEnabled", enabled) else "wyłączony (ASCII M28)"
+            self._safe_post({"type": "notice", "level": "ok", "text": f"Tryb binarny BFT został {state_lbl}."})
+            self._wake_event.set()
+        except (BridgeHttpError, BridgeConnectionError) as exc:
+            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd zmiany trybu BFT: {exc}"})
+
+    def _handle_save_pipeline_config(self, raw_cfg: Any) -> None:
+        prev = _get_shared_pipeline_config()
+        merged = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
+        if "last_report" not in merged and isinstance(prev.get("last_report"), dict):
+            merged["last_report"] = prev["last_report"]
+        clean = _set_shared_pipeline_config(merged, persist=True)
+        py_exe = _resolve_cli_python()
+        cli_cmd = f'"{py_exe}" "{os.path.abspath(__file__)}" --postprocess'
+        self._safe_post({
+            "type": "pipeline_config",
+            "config": clean,
+            "cliCmd": cli_cmd,
+            "saveDirs": _default_save_dirs(),
+        })
+        self._safe_post({
+            "type": "notice",
+            "level": "ok",
+            "text": f"Zapisano konfigurację SlicingPipeline (mesh={clean['mesh_mode']}, format_thumbnails={clean['format_thumbnails']}).",
+        })
+
+    def _handle_gcode_chunk(self, payload: dict[str, Any]) -> None:
+        uid = str(payload.get("uploadId", "")).strip()
+        if not uid:
+            return
+        try:
+            idx = int(payload.get("index", 0))
+            total = max(1, min(512, int(payload.get("total", 1))))
+        except (TypeError, ValueError):
+            return
+        data = str(payload.get("data", ""))
+        with self._state_lock:
+            if len(self._gcode_chunks) >= 3 and uid not in self._gcode_chunks:
+                oldest = next(iter(self._gcode_chunks))
+                self._gcode_chunks.pop(oldest, None)
+            entry = self._gcode_chunks.get(uid)
+            if entry is None:
+                entry = {"total": total, "parts": {}}
+                self._gcode_chunks[uid] = entry
+            entry["total"] = total
+            entry["parts"][idx] = data
+
+    def _handle_gcode_action(self, payload: dict[str, Any]) -> None:
+        uid = str(payload.get("uploadId", "")).strip()
+        file_name = str(payload.get("fileName", "model.gcode")).strip() or "model.gcode"
+        action = str(payload.get("action", "inspect")).strip()
+        start_print = bool(payload.get("startPrint", False))
+
+        raw_text: str | None = None
+        for _ in range(40):
+            with self._state_lock:
+                entry = self._gcode_chunks.get(uid)
+                if entry is not None and len(entry["parts"]) >= entry["total"]:
+                    parts = entry["parts"]
+                    raw_text = "".join(parts.get(i, "") for i in range(entry["total"]))
+                    break
+            time.sleep(0.05)
+
+        if raw_text is None:
+            self._safe_post({"type": "sd_action_done"})
+            self._safe_post({"type": "notice", "level": "err", "text": "Nie udało się złożyć bufora pliku G-code."})
+            return
+
+        cfg = _get_shared_pipeline_config()
+        res = postprocess_mriscoc_gcode(raw_text, cfg, is_text=True, in_place=False)
+        report = res["report"]
+        report["fileName"] = os.path.basename(file_name)
+        formatted_text = str(res["gcode"] if res["gcode"] is not None else raw_text)
+
+        prev = _get_shared_pipeline_config()
+        prev["last_report"] = report
+        _set_shared_pipeline_config(prev, persist=True)
+        out_name = report["fileName"]
+        if not out_name.lower().endswith((".gcode", ".gco")):
+            out_name += ".gcode"
+
+        with self._state_lock:
+            self._last_pushed_report_sig = f"{report.get('timestamp', '')}|{report.get('fileName', '')}"
+            if len(self._formatted_files) >= 3 and uid not in self._formatted_files:
+                oldest_fmt = next(iter(self._formatted_files))
+                self._formatted_files.pop(oldest_fmt, None)
+            self._formatted_files[uid] = {
+                "fileName": out_name,
+                "text": formatted_text,
+                "bytes": len(formatted_text.encode("utf-8")),
+            }
+
+        self._safe_post({"type": "gcode_inspect_result", "report": report})
+
+        if action in ("preview", "download"):
+            preview_text = formatted_text
+            truncated_preview = False
+            if len(formatted_text) > 80_000:
+                lines = formatted_text.splitlines(keepends=True)
+                if len(lines) > 280:
+                    head_txt = "".join(lines[:220])
+                    tail_txt = "".join(lines[-40:])
+                    preview_text = (
+                        f"{head_txt}\n"
+                        f"; ... [pominięto {len(lines) - 260} linii w podglądzie — zapis na dysk zachowa 100% pliku] ...\n\n"
+                        f"{tail_txt}"
+                    )
+                    truncated_preview = True
+            dl_dir = _default_save_dirs().get("downloads") or os.path.expanduser("~")
+            suggested = os.path.join(dl_dir, out_name)
+            self._safe_post({
+                "type": "gcode_preview_ready",
+                "uploadId": uid,
+                "fileName": out_name,
+                "bytes": len(formatted_text.encode("utf-8")),
+                "suggestedPath": suggested,
+                "previewText": preview_text,
+                "truncatedPreview": truncated_preview,
+            })
+            return
+
+        if action == "upload_sd":
+            try:
+                content_bytes = formatted_text.encode("utf-8")
+                self._client.upload_sd_file(report["fileName"], content_bytes, start_print=start_print)
+                msg = (
+                    f"Wysłano {report['fileName']} ({len(content_bytes)} B) na kartę SD i uruchomiono druk."
+                    if start_print
+                    else f"Wysłano {report['fileName']} ({len(content_bytes)} B) na kartę SD."
+                )
+                self._safe_post({"type": "notice", "level": "ok", "text": msg, "logToConsole": True})
+                self._wake_event.set()
+            except (BridgeHttpError, BridgeConnectionError) as exc:
+                self._safe_post({"type": "notice", "level": "err", "text": f"Błąd wysyłki G-code na SD: {exc}", "logToConsole": True})
+            finally:
+                self._safe_post({"type": "sd_action_done"})
+
+    def _handle_pick_save_path(self, payload: dict[str, Any]) -> None:
+        cur_path = os.path.expanduser(str(payload.get("currentPath", "")).strip())
+        def_name = os.path.basename(cur_path) or str(payload.get("defaultName", "formatted.gcode")).strip() or "formatted.gcode"
+        if not def_name.lower().endswith((".gcode", ".gco")):
+            def_name += ".gcode"
+        cur_dir = os.path.dirname(cur_path) if cur_path else ""
+        if not cur_dir or not os.path.isdir(cur_dir):
+            cur_dir = _default_save_dirs().get("downloads") or os.path.expanduser("~")
+            if not os.path.isdir(cur_dir):
+                cur_dir = os.path.expanduser("~")
+
+        script = (
+            "on run argv\n"
+            "  set defName to item 1 of argv\n"
+            "  set defDir to POSIX file (item 2 of argv)\n"
+            '  set chosenFile to choose file name with prompt "Wybierz miejsce zapisu sformatowanego pliku .gcode:" default name defName default location defDir\n'
+            "  return POSIX path of chosenFile\n"
+            "end run\n"
+        )
+        try:
+            proc = subprocess.run(
+                ["/usr/bin/osascript", "-e", script, def_name, cur_dir],
+                capture_output=True,
+                text=True,
+                timeout=120.0,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                chosen = proc.stdout.strip()
+                if not os.path.splitext(chosen)[1]:
+                    chosen += ".gcode"
+                self._safe_post({"type": "gcode_save_path_picked", "ok": True, "path": chosen})
+                return
+            stderr_txt = (proc.stderr or "").strip()
+            if "-128" in stderr_txt or "cancel" in stderr_txt.lower():
+                self._safe_post({"type": "gcode_save_path_picked", "ok": False, "cancelled": True})
+                return
+            self._safe_post({
+                "type": "gcode_save_path_picked",
+                "ok": False,
+                "cancelled": False,
+                "error": stderr_txt or f"osascript zwrócił kod {proc.returncode}",
+            })
+        except Exception as exc:
+            self._safe_post({
+                "type": "gcode_save_path_picked",
+                "ok": False,
+                "cancelled": False,
+                "error": f"Okno systemowe niedostępne ({exc}) — wpisz ścieżkę ręcznie lub użyj przycisków folderów.",
+            })
+
+    def _handle_save_formatted_gcode(self, payload: dict[str, Any]) -> None:
+        uid = str(payload.get("uploadId", "")).strip()
+        raw_path = str(payload.get("targetPath", "")).strip()
+        if not raw_path:
+            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": "Ścieżka docelowa jest pusta."})
+            return
+
+        formatted_text: str | None = None
+        if isinstance(payload.get("inlineText"), str) and payload.get("inlineText"):
+            formatted_text = str(payload["inlineText"])
+        else:
+            with self._state_lock:
+                cached = self._formatted_files.get(uid)
+                if cached is not None:
+                    formatted_text = str(cached.get("text", ""))
+                elif uid in self._gcode_chunks:
+                    entry = self._gcode_chunks[uid]
+                    if len(entry["parts"]) >= entry["total"]:
+                        raw_text = "".join(entry["parts"].get(i, "") for i in range(entry["total"]))
+                        res = postprocess_mriscoc_gcode(raw_text, _get_shared_pipeline_config(), is_text=True, in_place=False)
+                        formatted_text = str(res["gcode"] if res["gcode"] is not None else raw_text)
+
+        if formatted_text is None:
+            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": "Brak bufora sformatowanego pliku."})
+            return
+
+        target_path = os.path.realpath(os.path.expanduser(raw_path))
+        if os.path.isdir(target_path):
+            fname = str(payload.get("fileName", "formatted.gcode")).strip() or "formatted.gcode"
+            target_path = os.path.join(target_path, fname)
+        if not os.path.splitext(target_path)[1]:
+            target_path += ".gcode"
+
+        parent = os.path.dirname(target_path)
+        if not parent or not os.path.isdir(parent):
+            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": f"Folder docelowy nie istnieje: {parent}"})
+            return
+
+        try:
+            with open(target_path, "w", encoding="utf-8") as fh:
+                fh.write(formatted_text)
+            saved_bytes = len(formatted_text.encode("utf-8"))
+            self._safe_post({"type": "gcode_saved_result", "ok": True, "path": target_path, "bytes": saved_bytes})
+            self._safe_post({"type": "notice", "level": "ok", "text": f"Zapisano plik G-code: {target_path} ({saved_bytes} B)."})
+        except Exception as exc:
+            err_msg = f"Nie udało się zapisać {target_path}: {exc}"
+            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": err_msg})
+            self._safe_post({"type": "notice", "level": "err", "text": err_msg})
+
     def _poll_once(self) -> None:
         with self._state_lock:
             ui_ready = self._ui_ready
@@ -6062,6 +7978,16 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "status": status,
                 "tempPoint": temp_pt,
             })
+
+            pl_rep = _get_shared_pipeline_config().get("last_report")
+            if isinstance(pl_rep, dict):
+                sig = f"{pl_rep.get('timestamp', '')}|{pl_rep.get('fileName', '')}"
+                with self._state_lock:
+                    changed_rep = (sig != self._last_pushed_report_sig)
+                    if changed_rep:
+                        self._last_pushed_report_sig = sig
+                if changed_rep:
+                    self._safe_post({"type": "pipeline_report", "report": pl_rep})
 
             sd_count_status = status.get("sdFilesCount")
             cached_count = len(cached_sd.get("files", [])) if isinstance(cached_sd, dict) else -1
@@ -6181,17 +8107,111 @@ class MRiscoCDismissScriptCapability(ScriptPluginCapabilityBase):
             )
 
 
+class MRiscoCSlicingPipelineCapability(SlicingPipelineCapabilityBase):
+    """Post-procesor SlicingPipeline (Etap 6): miniatury JPG + naglowki MRiscoC + AML C29 A."""
+
+    def get_name(self) -> str:
+        return "MRiscoC Miniatury JPG & Adaptive Mesh"
+
+    def get_default_config(self) -> dict[str, Any]:
+        return sanitize_pipeline_config({})
+
+    def has_config_ui(self) -> bool:
+        return False
+
+    def execute(self, ctx: Any) -> Any:
+        if ctx is None:
+            return orca.ExecutionResult.success("MRiscoC Post-Procesor", "Brak kontekstu")
+        try:
+            if ctx.cancelled():
+                return orca.ExecutionResult.success("Anulowano", "")
+        except Exception:
+            pass
+
+        step = getattr(ctx, "step", None)
+        if step != Step.psGCodePostProcess:
+            return orca.ExecutionResult.success("Pominięto krok", str(step))
+
+        gcode_path = str(getattr(ctx, "gcode_path", "") or "").strip()
+        if not gcode_path or not os.path.isfile(gcode_path):
+            return orca.ExecutionResult.failure(
+                orca.PluginResult.RecoverableError,
+                "Brak pliku G-code dla post-procesora",
+                f"Ścieżka gcode_path jest pusta lub nie istnieje: {gcode_path}",
+            )
+
+        shared_cfg = _get_shared_pipeline_config()
+        cap_cfg = _load_cfg_dict(self, self.get_default_config())
+        merged = dict(cap_cfg)
+        merged.update(shared_cfg)
+
+        try:
+            res = postprocess_mriscoc_gcode(gcode_path, merged, is_text=False, in_place=True)
+            rep = res["report"]
+            merged["last_report"] = rep
+            _set_shared_pipeline_config(merged, persist=True)
+            detail = (
+                f"Plik: {rep.get('fileName')} | Zmieniono: {rep.get('modified')} | "
+                f"Mesh: {rep.get('mesh', {}).get('action')}"
+            )
+            return orca.ExecutionResult.success("MRiscoC Post-Procesor OK", detail)
+        except Exception as exc:
+            return orca.ExecutionResult.failure(
+                orca.PluginResult.RecoverableError,
+                "Błąd MRiscoCSlicingPipelineCapability",
+                str(exc),
+            )
+
+
 @orca.plugin
 class MRiscoCEnderBridgePlugin(orca.base):
     """Punkt wejscia pluginu OrcaSlicer 2.5.2 dla ESP32-S3 Ender 3 V2 Bridge."""
 
     def register_capabilities(self) -> None:
-        orca.request_permissions(
-            network=[
-                "http://ender3v2.local",
-                "http://192.168.0.205",
-            ],
-            threading=True,
-        )
+        rw_paths = _default_rw_paths()
+        try:
+            orca.request_permissions(
+                network=[
+                    "http://ender3v2.local",
+                    "http://192.168.0.205",
+                ],
+                fs_readwrite=rw_paths,
+                process=["/usr/bin/osascript"],
+                threading=True,
+            )
+        except TypeError:
+            orca.request_permissions(
+                network=[
+                    "http://ender3v2.local",
+                    "http://192.168.0.205",
+                ],
+                fs_readwrite=rw_paths,
+                threading=True,
+            )
         orca.register_capability(MRiscoCPanelCapability)
+        orca.register_capability(MRiscoCSlicingPipelineCapability)
         orca.register_capability(MRiscoCDismissScriptCapability)
+
+
+def _run_cli(argv: list[str]) -> int:
+    if "--postprocess" in argv:
+        targets = [a for a in argv if a != "--postprocess" and not a.startswith("-")]
+        if not targets:
+            sys.stderr.write("Uzycie: mrisoc_ender_bridge.py --postprocess <plik.gcode> [--mesh-mode=none|ubl_load|aml_c29a|adaptive_c29]\n")
+            return 2
+        cfg = _get_shared_pipeline_config()
+        for arg in argv:
+            if arg.startswith("--mesh-mode="):
+                cfg["mesh_mode"] = arg.split("=", 1)[1].strip()
+        cfg = sanitize_pipeline_config(cfg)
+        for gcode_path in targets:
+            res = postprocess_mriscoc_gcode(gcode_path, cfg, is_text=False, in_place=True)
+            cfg["last_report"] = res["report"]
+            _set_shared_pipeline_config(cfg, persist=True)
+            print(json.dumps(res["report"], ensure_ascii=False))
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_run_cli(sys.argv[1:]))

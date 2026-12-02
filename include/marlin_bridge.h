@@ -19,6 +19,12 @@ enum class BridgeSpoolSource : uint8_t {
     LITTLEFS = 2
 };
 
+enum class BridgeTransferMode : uint8_t {
+    NONE = 0,
+    ASCII = 1,
+    BFT = 2
+};
+
 enum class UploadInitStatus : uint8_t {
     OK = 0,
     BUSY = 1,
@@ -52,6 +58,11 @@ struct BridgeTelemetry {
     uint32_t usbRxDropped = 0;
     uint32_t usbRxErrors = 0;
     BridgeSpoolSource lastSpoolSource = BridgeSpoolSource::NONE;
+    bool bftDetected = false;
+    bool bftSupported = false;
+    bool amlSupported = false;
+    bool bftEnabled = true;
+    BridgeTransferMode lastTransferMode = BridgeTransferMode::NONE;
 };
 
 enum class BridgeUploadState {
@@ -159,6 +170,11 @@ public:
 
     BridgeUploadState getUploadState() const;
     BridgeSpoolSource getActiveSpoolSource() const;
+    BridgeTransferMode getActiveTransferMode() const;
+    bool setBftEnabled(bool enabled);
+    bool isBftEnabled() const;
+    bool isBftSupported() const;
+    bool isAmlSupported() const;
     String getLastError() const;
     size_t getUploadProgressBytes() const;
     size_t getUploadTotalBytes() const;
