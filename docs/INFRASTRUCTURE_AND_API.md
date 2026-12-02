@@ -1,5 +1,7 @@
 # Infrastruktura, Sprzęt, Build/OTA i HTTP REST API
 
+**Język:** **Polski** • [English](en/INFRASTRUCTURE_AND_API.md)
+
 Dokument opisuje warstwę sprzętową, konfigurację **PlatformIO**, architekturę oprogramowania układowego **ESP32-S3-N16R8** (`1.4.0-etap6`) oraz pełny kontrakt **HTTP REST API** na porcie `80`.
 
 ← [Powrót do README](../README.md) • [Instrukcja pluginu OrcaSlicer](PLUGIN_GUIDE.md) • [Rozwiązywanie problemów](TROUBLESHOOTING.md)

@@ -1,5 +1,7 @@
 # ESP32-S3 ↔ Creality Ender 3 V2 Bridge (`MRiscoC`)
 
+**Język:** **Polski** • [English](README.en.md)
+
 Autonomiczny mostek **Wi-Fi ↔ USB OTG Host** na układzie **ESP32-S3-N16R8** oraz dedykowany plugin **MRiscoC Panel** dla **OrcaSlicer 2.5.2**, umożliwiające bezprzewodowe drukowanie, pełną kalibrację i zarządzanie drukarką **Creality Ender 3 V2** (BLTouch + Dual-Z + firmware **MRiscoC** `Ender3V2-422-BLTUBL-MPC` @ `250000` baud) przez jedno asynchroniczne REST API na porcie `80`.
 
 > **Status projektu:** Etapy **0–6 ukończone i zweryfikowane na sprzęcie**  

@@ -1,5 +1,7 @@
 # Diagnostyka, Rozwiązywanie Problemów i Bezpieczeństwo
 
+**Język:** **Polski** • [English](en/TROUBLESHOOTING.md)
+
 Zestawienie najczęstszych sytuacji diagnostycznych, kodów błędów HTTP oraz zasad bezpiecznej pracy z mostkiem **ESP32-S3 ↔ Ender 3 V2 (MRiscoC)**.
 
 ← [Powrót do README](../README.md) • [Instrukcja pluginu OrcaSlicer](PLUGIN_GUIDE.md) • [Infrastruktura i REST API](INFRASTRUCTURE_AND_API.md)

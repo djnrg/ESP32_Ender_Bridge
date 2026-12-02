@@ -1,5 +1,7 @@
 # Instrukcja Pluginu `MRiscoC Panel` dla OrcaSlicer 2.5.2
 
+**Język:** **Polski** • [English](en/PLUGIN_GUIDE.md)
+
 Kompleksowy przewodnik instalacji, konfiguracji i obsługi pluginu **`mrisoc_ender_bridge.py` (`v1.4.2`)** przeznaczonego dla **OrcaSlicer 2.5.2** (macOS) oraz mostka **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)**.
 
 ← [Powrót do README](../README.md) • [Infrastruktura i REST API](INFRASTRUCTURE_AND_API.md) • [Rozwiązywanie problemów](TROUBLESHOOTING.md)
