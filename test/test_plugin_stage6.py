@@ -461,5 +461,44 @@ class TestStage6HttpClient(unittest.TestCase):
             srv.server_close()
 
 
+class TestI18nAndVersion150(unittest.TestCase):
+    def test_version_and_language_ui_elements(self) -> None:
+        self.assertEqual(plugin.PLUGIN_VERSION, "1.5.0")
+        self.assertIn('id="langBtnPl"', plugin.PANEL_HTML)
+        self.assertIn('id="langBtnEn"', plugin.PANEL_HTML)
+        self.assertIn("setLang('pl')", plugin.PANEL_HTML)
+        self.assertIn("setLang('en')", plugin.PANEL_HTML)
+        self.assertIn("function applyI18n()", plugin.PANEL_HTML)
+        self.assertIn("const I18N =", plugin.PANEL_HTML)
+
+    def test_backend_set_lang_persistence_and_helpers(self) -> None:
+        cap = plugin.MRiscoCPanelCapability()
+        posted: list[dict] = []
+        cap.post_message = lambda msg: posted.append(msg)  # type: ignore[method-assign]
+
+        cap._handle_set_lang("en")
+        self.assertEqual(cap._get_lang(), "en")
+        saved = json.loads(cap.get_config())
+        self.assertEqual(saved.get("lang"), "en")
+        self.assertTrue(any(m.get("type") == "config" and m.get("lang") == "en" for m in posted))
+        self.assertTrue(any(m.get("type") == "notice" and "English" in m.get("text", "") for m in posted))
+
+        ok_cmd, _, err_en = plugin.normalize_gcode_command("INVALID", lang="en")
+        self.assertFalse(ok_cmd)
+        self.assertIn("Command must start", err_en)
+
+        ok_t, _, t_err_en = plugin.validate_c104_temp(280, allow_above_ptfe=False, lang="en")
+        self.assertFalse(ok_t)
+        self.assertIn("exceeds the safe 260", t_err_en)
+
+        ok_k, _, k_err_en = plugin.validate_kinematics_config({"c100X": 90, "c100Y": 0, "c101X": 100, "c101Y": 230, "c101Z": 250, "c102X": 230, "c102Y": 230}, require_park=False, lang="en")
+        self.assertFalse(ok_k)
+        self.assertIn("Required:", k_err_en)
+
+        cap._handle_set_lang("pl")
+        self.assertEqual(cap._get_lang(), "pl")
+        self.assertEqual(json.loads(cap.get_config()).get("lang"), "pl")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

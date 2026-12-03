@@ -5,14 +5,14 @@
 An autonomous **Wi-Fi ↔ USB OTG Host** bridge running on an **ESP32-S3-N16R8**, paired with the **MRiscoC Panel** plugin for **OrcaSlicer 2.5.2**. It lets you print wirelessly, run full printer calibrations, and manage your **Creality Ender 3 V2** (BLTouch + Dual-Z + **MRiscoC** `Ender3V2-422-BLTUBL-MPC` @ `250000` baud) through a single asynchronous REST API on port `80`.
 
 > **Project status:** Stages **0–6 complete and verified on hardware**  
-> ESP32-S3 firmware: `1.4.0-etap6` • OrcaSlicer 2.5.2 plugin: `v1.4.2`
+> ESP32-S3 firmware: `1.4.0-etap6` • OrcaSlicer 2.5.2 plugin: `v1.5.0` (bilingual: **PL / EN**)
 
 ---
 
 ## What it does
 
 - **Native USB OTG Host (`GPIO 19 / 20`, `250000` baud):** Drives the printer's `CH340G` (as well as `CP210x` / `CDC-ACM`) on a dedicated USB task pinned to Core 0 (`16× Bulk IN URBs`, `16 KB` SPSC ring buffer).
-- **OrcaSlicer integration (OctoPrint API + `MRiscoC Panel`):** Supports native OrcaSlicer upload-and-print alongside an 8-tab Python plugin (standard library only) that handles `G`, `M`, `T`, and custom **`C` MRiscoC** commands.
+- **OrcaSlicer integration (OctoPrint API + `MRiscoC Panel`):** Supports native OrcaSlicer upload-and-print alongside a bilingual (**PL / EN** header toggle) 8-tab Python plugin (standard library only) that handles `G`, `M`, `T`, and custom **`C` MRiscoC** commands.
 - **Hybrid PSRAM + LittleFS spooling:**
   - Files `≤ 6 MB` stay entirely in **8 MB OPI PSRAM**—zero Flash wear.
   - Files `> 6 MB` (up to ~`11.8 MB`) spool to **`LittleFS`** (`/spool.gcode`) and are deleted right after the transfer to the printer's SD card finishes.
@@ -136,7 +136,7 @@ For permissions, printer thumbnail settings, and all 8 tabs, see **[docs/en/PLUG
 ├── orca_plugin/
 │   ├── README.md                        # Short plugin summary (PL)
 │   └── mrisoc_ender_bridge/
-│       └── mrisoc_ender_bridge.py       # Single-file OrcaSlicer 2.5.2 plugin (v1.4.2, stdlib)
+│       └── mrisoc_ender_bridge.py       # Single-file OrcaSlicer 2.5.2 plugin (v1.5.0, PL/EN, stdlib)
 ├── diagnostics/
 │   ├── etap0_mriscoc_diagnostics.md     # Raw Stage 0 M115 / M503 / M420 V / C35 logs (PL)
 │   └── backup_eeprom_c10.gco            # Ready-to-use C10 EEPROM restore script

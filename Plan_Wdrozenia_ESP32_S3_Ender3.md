@@ -60,7 +60,7 @@ Wdrożenie zostało rozbite na siedem niewielkich, samodzielnie testowalnych eta
 | **Etap 3** | Plugin OrcaSlicer 2.5.2 (v1.0): zakładka MRiscoC Panel, telemetria HTTP, konsola (G/M/T/C), presety filamentów, C108 | OrcaSlicer Plugin | **Plik .py na Mac** | **Wysoki (Core UI)** |
 | **Etap 4** | Narzędzia MRiscoC w pluginie: siatka M420 V \+ C29, test BLTouch M48 \+ M851/C851, kreator C35, limity C100–C102, park C125/G27, eksport C10 | OrcaSlicer Plugin | **Plik .py na Mac** | **Wysoki (Core MRiscoC)** |
 | **Etap 5** | Zarządzanie kartą SD (M20/M23/M24/M30/M524) \+ hybrydowy bufor PSRAM (≤6 MB) / LittleFS (\>6 MB) | ESP32-S3 \+ Plugin | **Wi-Fi OTA \+ .py** | **Średni (Skalowanie)** |
-| **Etap 6** | Zrealizowany: Miniatury JPEG LCD (BFT M28 B1), `SlicingPipeline` (AML C29 A / C29, C108, G29 S) oraz inspekcja/zapis `.gcode` | ESP32-S3 \+ Plugin | Wi-Fi OTA \+ `.py` | **Ukończony (v1.4.2)** |
+| **Etap 6** | Zrealizowany: Miniatury JPEG LCD (BFT M28 B1), `SlicingPipeline` (AML C29 A / C29, C108, G29 S) oraz inspekcja/zapis `.gcode` + dwujęzyczność PL/EN (`v1.5.0`) | ESP32-S3 \+ Plugin | Wi-Fi OTA \+ `.py` | **Ukończony (v1.5.0)** |
 
 Po zakończeniu każdego etapu projekt pozostaje w pełni sprawny do codziennego drukowania z OrcaSlicer przez natywne OctoPrint API. Żaden etap nie wymaga przepisywania działającej transmisji USB Host.
 

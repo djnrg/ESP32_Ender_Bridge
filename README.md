@@ -5,14 +5,14 @@
 Autonomiczny mostek **Wi-Fi ↔ USB OTG Host** na układzie **ESP32-S3-N16R8** oraz dedykowany plugin **MRiscoC Panel** dla **OrcaSlicer 2.5.2**, umożliwiające bezprzewodowe drukowanie, pełną kalibrację i zarządzanie drukarką **Creality Ender 3 V2** (BLTouch + Dual-Z + firmware **MRiscoC** `Ender3V2-422-BLTUBL-MPC` @ `250000` baud) przez jedno asynchroniczne REST API na porcie `80`.
 
 > **Status projektu:** Etapy **0–6 ukończone i zweryfikowane na sprzęcie**  
-> Firmware ESP32-S3: `1.4.0-etap6` • Plugin OrcaSlicer 2.5.2: `v1.4.2`
+> Firmware ESP32-S3: `1.4.0-etap6` • Plugin OrcaSlicer 2.5.2: `v1.5.0` (dwujęzyczny: **PL / EN**)
 
 ---
 
 ## Najważniejsze możliwości
 
 - **Natywny USB OTG Host (`GPIO 19 / 20`, `250000` baud):** Stabilna obsługa konwertera `CH340G` (a także `CP210x` / `CDC-ACM`) na osobnym zadaniu USB przypiętym do rdzenia Core 0 (`16× Bulk IN URBs`, bufor SPSC `16 KB`).
-- **Zgodność z OrcaSlicer (OctoPrint API + `MRiscoC Panel`):** Natywny upload i start druku z OrcaSlicer oraz 8-zakładkowy panel w Pythonie (wyłącznie biblioteka standardowa) z obsługą kodów `G`, `M`, `T` i niestandardowych **`C` MRiscoC**.
+- **Zgodność z OrcaSlicer (OctoPrint API + `MRiscoC Panel`):** Natywny upload i start druku z OrcaSlicer oraz 8-zakładkowy panel w Pythonie (wyłącznie biblioteka standardowa, przełącznik języka **PL / EN** w nagłówku) z obsługą kodów `G`, `M`, `T` i niestandardowych **`C` MRiscoC**.
 - **Hybrydowy bufor PSRAM + LittleFS:**
   - Pliki `≤ 6 MB` trafiają wyłącznie do **8 MB OPI PSRAM** (zero zużycia pamięci Flash).
   - Pliki `> 6 MB` (do ok. `11.8 MB`) są buforowane w **`LittleFS`** (`/spool.gcode`) i automatycznie usuwane po zapisie na kartę SD drukarki.
@@ -136,7 +136,7 @@ Pełny przewodnik po instalacji, uprawnieniach i wszystkich 8 zakładkach znajdu
 ├── orca_plugin/
 │   ├── README.md                        # Skrócony opis pluginu
 │   └── mrisoc_ender_bridge/
-│       └── mrisoc_ender_bridge.py       # Kompletny plugin OrcaSlicer 2.5.2 (v1.4.2, stdlib)
+│       └── mrisoc_ender_bridge.py       # Kompletny plugin OrcaSlicer 2.5.2 (v1.5.0, PL/EN, stdlib)
 ├── diagnostics/
 │   ├── etap0_mriscoc_diagnostics.md     # Surowe logi M115 / M503 / M420 V / C35 z Etapu 0
 │   └── backup_eeprom_c10.gco            # Gotowy skrypt przywracania EEPROM w formacie C10

@@ -2,7 +2,7 @@
 
 **Język:** **Polski** • [English](en/PLUGIN_GUIDE.md)
 
-Kompleksowy przewodnik instalacji, konfiguracji i obsługi pluginu **`mrisoc_ender_bridge.py` (`v1.4.2`)** przeznaczonego dla **OrcaSlicer 2.5.2** (macOS) oraz mostka **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)**.
+Kompleksowy przewodnik instalacji, konfiguracji i obsługi pluginu **`mrisoc_ender_bridge.py` (`v1.5.0`)** przeznaczonego dla **OrcaSlicer 2.5.2** (macOS) oraz mostka **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)**.
 
 ← [Powrót do README](../README.md) • [Infrastruktura i REST API](INFRASTRUCTURE_AND_API.md) • [Rozwiązywanie problemów](TROUBLESHOOTING.md)
 
@@ -30,6 +30,7 @@ cp orca_plugin/mrisoc_ender_bridge/mrisoc_ender_bridge.py \
 - **Monit OrcaSlicer:** Przy pierwszym załadowaniu OrcaSlicer poprosi jednorazowo o zgodę na dostęp sieciowy (`http://ender3v2.local`, `http://192.168.0.205`) oraz wielowątkowość (`threading=True`). Zaakceptuj monit.
 - **macOS 15+ (Sequoia) — Sieć lokalna:** W *Ustawienia systemowe → Prywatność i ochrona → Sieć lokalna* upewnij się, że aplikacja **OrcaSlicer** ma włączony dostęp do sieci lokalnej.
 - **Szybkie rozwiązywanie `.local`:** Plugin wymusza zapytania `IPv4 (AF_INET)`, co eliminuje ~5-sekundowe opóźnienia mDNS `AAAA` na macOS.
+- **Wybór języka (`PL` / `EN`, od `v1.5.0`):** W prawym górnym rogu nagłówka znajdują się przyciski **`PL` / `EN`**, które natychmiast przełączają język całego interfejsu oraz komunikatów z backendu i zapamiętują wybór w konfiguracji pluginu.
 
 ---
 

@@ -1,11 +1,12 @@
 # MRiscoC Ender 3 V2 Bridge — Plugin dla OrcaSlicer 2.5.2
 
-Wersjonowany plugin Pythona (`v1.4.2`, wyłącznie biblioteka standardowa Pythona) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.4.0-etap6`) przez asynchroniczne HTTP REST API na porcie `80`.
+Wersjonowany plugin Pythona (`v1.5.0`, wyłącznie biblioteka standardowa Pythona, dwujęzyczny **PL / EN**) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.4.0-etap6`) przez asynchroniczne HTTP REST API na porcie `80`.
 
-> **Pełna dokumentacja użytkownika ze zrzutami ekranu wszystkich 8 zakładek:** [docs/PLUGIN_GUIDE.md](../docs/PLUGIN_GUIDE.md)  
-> **Dokumentacja główna projektu i API:** [README.md](../README.md) • [docs/INFRASTRUCTURE_AND_API.md](../docs/INFRASTRUCTURE_AND_API.md)
+> **Pełna dokumentacja użytkownika ze zrzutami ekranu wszystkich 8 zakładek:** [docs/PLUGIN_GUIDE.md](../docs/PLUGIN_GUIDE.md) • [English]( ../docs/en/PLUGIN_GUIDE.md)  
+> **Dokumentacja główna projektu i API:** [README.md](../README.md) • [README.en.md](../README.en.md) • [docs/INFRASTRUCTURE_AND_API.md](../docs/INFRASTRUCTURE_AND_API.md)
 
-## Funkcje (`v1.4.2`)
+## Funkcje (`v1.5.0`)
+- **Przełącznik języka (`PL` / `EN`):** przyciski wyboru języka w prawym górnym rogu nagłówka natychmiast tłumaczą cały interfejs (8 zakładek, wykresy, podpowiedzi, komunikaty backendu Python) i zapisują wybór w konfiguracji pluginu OrcaSlicer.
 - Zakładka **MRiscoC Panel** (`PagesPluginCapabilityBase`, 8 zakładek):
   - **Sterowanie i Wykres:** pasek połączenia z szybkim rozwiązywaniem IPv4 `.local`, telemetria na żywo, wykres `<canvas>` temperatur i nastaw (`5 / 15 / 30 min`), edytowalne presety filamentów (`PLA`, `PETG`, `PCTG`, `TPU-87A`, `Schłodź`) z ochroną PTFE `> 260°C`.
   - **Poziomowanie i Sonda:** Auto Build Mesh (`C29` / `G29 P1` / `P3` / `M420 V` + heatmapa `<canvas>` + zapis do slotów `0..6`), Bed Tramming (`4× G30` + podpowiedź pokręteł M4 + `C35`/`C108`/`G35`), Tilt Mesh (`G29 L/J/J2/J3`), Probe Test & BLTouch (`M48` z automatycznym przełączaniem `M401 S0/S1`, `M851`, `C851`).

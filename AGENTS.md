@@ -8,7 +8,7 @@ This document defines the architecture, hardware constraints, verified machine c
 
 - **Goal:** Autonomous Wi-Fi ↔ USB OTG Host bridge on **ESP32-S3-N16R8** allowing **OrcaSlicer 2.5.2** (macOS, native OctoPrint upload/print, the Python `MRiscoC Panel` plugin, and `SlicingPipelineCapabilityBase`) and a minimal built-in web dashboard (`GET /`) to control and print to a **Creality Ender 3 V2** (**BLTouch + Dual-Z + MRiscoC** `Ender3V2-422-BLTUBL-MPC` @ **250000 baud**; `115200` for stock Marlin) over a single asynchronous HTTP REST API on port `80`.
 - **Architecture Principle:** Keep the ESP32-S3 firmware as a lightweight, deterministic communication and SD-spooling bridge. Heavy UI, `M420 V`/`M503` parsing, JPEG thumbnail formatting (`230x180`), and calibration workflows live in the **OrcaSlicer 2.5.2 Python plugin** (`orca_plugin/`), while the 16 MB Flash is reserved for dual-slot OTA (`2 x 2 MB`) and LittleFS spooling (`~11.875 MB`) for G-code files `> 6 MB`.
-- **Active Roadmap Entry Point:** **Stages 0–6** (ESP32 firmware `1.4.0-etap6` with Marlin Binary File Transfer `M28 B1` + hybrid PSRAM/LittleFS spooler, and `MRiscoC Panel` v1.4.2 in `orca_plugin/`) are implemented and verified. Remaining optional enhancements live in the **Backlog** section of [Plan_Wdrozenia_ESP32_S3_Ender3.md](file:///Users/macmini/Documents/PlatformIO/Projects/ESP32_Ender_Bridge/Plan_Wdrozenia_ESP32_S3_Ender3.md).
+- **Active Roadmap Entry Point:** **Stages 0–6** (ESP32 firmware `1.4.0-etap6` with Marlin Binary File Transfer `M28 B1` + hybrid PSRAM/LittleFS spooler, and bilingual `MRiscoC Panel` `v1.5.0` PL/EN in `orca_plugin/`) are implemented and verified. Remaining optional enhancements live in the **Backlog** section of [Plan_Wdrozenia_ESP32_S3_Ender3.md](file:///Users/macmini/Documents/PlatformIO/Projects/ESP32_Ender_Bridge/Plan_Wdrozenia_ESP32_S3_Ender3.md).
 
 ---
 
@@ -57,9 +57,9 @@ Do not violate these rules when modifying firmware, `platformio.ini`, or tooling
 │   ├── marlin_bridge.h                  # MarlinBridge, BridgeTransferMode, GcodeSource/SdFileEntry types, ConsoleEntry, BridgeExecSnapshot
 │   └── octoprint_api.h                  # OctoPrintApiServer interface (REST + OTA lock)
 ├── orca_plugin/
-│   ├── README.md                        # Plugin v1.4.2 documentation & macOS install instructions
+│   ├── README.md                        # Plugin v1.5.0 (PL/EN) documentation & macOS install instructions
 │   └── mrisoc_ender_bridge/
-│       └── mrisoc_ender_bridge.py       # Single-file OrcaSlicer 2.5.2 Python plugin (v1.4.2, stdlib only)
+│       └── mrisoc_ender_bridge.py       # Single-file OrcaSlicer 2.5.2 Python plugin (v1.5.0, PL/EN, stdlib only)
 ├── test/
 │   └── test_plugin_stage6.py            # Automated unit tests for JPEG thumbnail, bbox, AML C29 A & SlicingPipeline
 └── src/

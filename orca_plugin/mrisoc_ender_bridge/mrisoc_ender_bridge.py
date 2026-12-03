@@ -4,12 +4,12 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "MRiscoC Ender 3 V2 Bridge"
-# version = "1.4.2"
-# description = "Sterowanie Ender 3 V2 (MRiscoC), BFT M28 B1, miniatury JPG, SlicingPipeline AML C29 A + C108, Karta SD, UBL/Tramming/BLTouch/Kinematyka, MPC/PID, C11 i konsola"
+# version = "1.5.0"
+# description = "Ender 3 V2 (MRiscoC) control, BFT M28 B1, JPG thumbnails, SlicingPipeline AML C29 A + C108, SD Card, UBL/Tramming/BLTouch/Kinematics, MPC/PID, C11 & console (PL/EN)"
 # author = "djnrg"
 # ///
 
-"""Plugin OrcaSlicer 2.5.2 dla mostka ESP32-S3 <-> Ender 3 V2 (MRiscoC)."""
+"""OrcaSlicer 2.5.2 plugin for ESP32-S3 <-> Ender 3 V2 (MRiscoC) bridge."""
 
 from __future__ import annotations
 
@@ -97,7 +97,8 @@ except ImportError:
     SlicingPipelineCapabilityBase = _StubCapabilityBase
     Step = _StubStep
 
-PLUGIN_VERSION = "1.4.2"
+PLUGIN_VERSION = "1.5.0"
+DEFAULT_LANG = "pl"
 
 
 DEFAULT_HOST = "http://ender3v2.local"
@@ -114,24 +115,24 @@ DEFAULT_FILAMENT_PRESETS: list[dict[str, Any]] = [
 ]
 
 LCD_ELEMENTS: list[dict[str, Any]] = [
-    {"e": 2, "key": "bg", "label": "Tło ekranu (Screen Background)", "default": [1, 2, 1]},
-    {"e": 3, "key": "cursor", "label": "Kursor / ikona (Cursor)", "default": [29, 49, 15]},
-    {"e": 4, "key": "titleBg", "label": "Tło nagłówka (Title Background)", "default": [2, 9, 5]},
-    {"e": 5, "key": "titleFg", "label": "Tekst nagłówka (Title Text)", "default": [31, 63, 31]},
-    {"e": 6, "key": "text", "label": "Tekst zwykły (Text)", "default": [31, 63, 31]},
-    {"e": 7, "key": "selected", "label": "Zaznaczony wiersz (Selected)", "default": [6, 29, 27]},
-    {"e": 8, "key": "split", "label": "Linia podziału (Split Line)", "default": [7, 19, 10]},
-    {"e": 9, "key": "highlight", "label": "Podświetlenie wartości (Highlight)", "default": [31, 63, 31]},
-    {"e": 10, "key": "statusBg", "label": "Tło paska statusu (Status Bg)", "default": [0, 20, 20]},
-    {"e": 11, "key": "statusFg", "label": "Tekst statusu (Status Text)", "default": [31, 56, 15]},
-    {"e": 12, "key": "popupBg", "label": "Tło okienka Popup (Popup Bg)", "default": [6, 15, 8]},
-    {"e": 13, "key": "popupFg", "label": "Tekst Popup (Popup Text)", "default": [26, 53, 26]},
-    {"e": 14, "key": "alertBg", "label": "Tło alertu (Alert Bg)", "default": [30, 0, 15]},
-    {"e": 15, "key": "alertFg", "label": "Tekst alertu (Alert Text)", "default": [31, 56, 15]},
-    {"e": 16, "key": "pctFg", "label": "Tekst procentowy (Percent Text)", "default": [31, 49, 9]},
-    {"e": 17, "key": "barFill", "label": "Wypełnienie paska (Bar Fill)", "default": [2, 7, 4]},
-    {"e": 18, "key": "indFg", "label": "Wskaźniki temperatur (Indicator)", "default": [31, 63, 31]},
-    {"e": 19, "key": "coordFg", "label": "Współrzędne X/Y/Z (Coordinate)", "default": [31, 63, 31]},
+    {"e": 2, "key": "bg", "label": "Tło ekranu (Screen Background)", "labelEn": "Screen Background", "default": [1, 2, 1]},
+    {"e": 3, "key": "cursor", "label": "Kursor / ikona (Cursor)", "labelEn": "Cursor / Icon", "default": [29, 49, 15]},
+    {"e": 4, "key": "titleBg", "label": "Tło nagłówka (Title Background)", "labelEn": "Title Background", "default": [2, 9, 5]},
+    {"e": 5, "key": "titleFg", "label": "Tekst nagłówka (Title Text)", "labelEn": "Title Text", "default": [31, 63, 31]},
+    {"e": 6, "key": "text", "label": "Tekst zwykły (Text)", "labelEn": "Normal Text", "default": [31, 63, 31]},
+    {"e": 7, "key": "selected", "label": "Zaznaczony wiersz (Selected)", "labelEn": "Selected Row", "default": [6, 29, 27]},
+    {"e": 8, "key": "split", "label": "Linia podziału (Split Line)", "labelEn": "Split Line", "default": [7, 19, 10]},
+    {"e": 9, "key": "highlight", "label": "Podświetlenie wartości (Highlight)", "labelEn": "Value Highlight", "default": [31, 63, 31]},
+    {"e": 10, "key": "statusBg", "label": "Tło paska statusu (Status Bg)", "labelEn": "Status Bar Background", "default": [0, 20, 20]},
+    {"e": 11, "key": "statusFg", "label": "Tekst statusu (Status Text)", "labelEn": "Status Bar Text", "default": [31, 56, 15]},
+    {"e": 12, "key": "popupBg", "label": "Tło okienka Popup (Popup Bg)", "labelEn": "Popup Background", "default": [6, 15, 8]},
+    {"e": 13, "key": "popupFg", "label": "Tekst Popup (Popup Text)", "labelEn": "Popup Text", "default": [26, 53, 26]},
+    {"e": 14, "key": "alertBg", "label": "Tło alertu (Alert Bg)", "labelEn": "Alert Background", "default": [30, 0, 15]},
+    {"e": 15, "key": "alertFg", "label": "Tekst alertu (Alert Text)", "labelEn": "Alert Text", "default": [31, 56, 15]},
+    {"e": 16, "key": "pctFg", "label": "Tekst procentowy (Percent Text)", "labelEn": "Percent Text", "default": [31, 49, 9]},
+    {"e": 17, "key": "barFill", "label": "Wypełnienie paska (Bar Fill)", "labelEn": "Progress Bar Fill", "default": [2, 7, 4]},
+    {"e": 18, "key": "indFg", "label": "Wskaźniki temperatur (Indicator)", "labelEn": "Temperature Indicators", "default": [31, 63, 31]},
+    {"e": 19, "key": "coordFg", "label": "Współrzędne X/Y/Z (Coordinate)", "labelEn": "X/Y/Z Coordinates", "default": [31, 63, 31]},
 ]
 
 DEFAULT_LCD_COLORS: dict[str, list[int]] = {
@@ -141,10 +142,12 @@ DEFAULT_LCD_COLORS: dict[str, list[int]] = {
 LCD_THEME_PRESETS: dict[str, dict[str, Any]] = {
     "default": {
         "name": "MRiscoC Default (Oryginalny)",
+        "nameEn": "MRiscoC Default (Original)",
         "colors": copy.deepcopy(DEFAULT_LCD_COLORS),
     },
     "dark_cyan": {
         "name": "Dark Cyan (Nocny)",
+        "nameEn": "Dark Cyan (Night)",
         "colors": {
             "2": [0, 2, 3], "3": [0, 52, 31], "4": [1, 10, 16], "5": [28, 61, 31],
             "6": [27, 56, 29], "7": [2, 26, 28], "8": [3, 20, 22], "9": [10, 63, 31],
@@ -303,17 +306,43 @@ def normalize_host_url(raw: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
 
 
-def normalize_gcode_command(raw: str) -> tuple[bool, str, str]:
+_ACTIVE_LANG = DEFAULT_LANG
+
+
+def _normalize_lang(raw: Any) -> str:
+    return "en" if str(raw or "").strip().lower() == "en" else "pl"
+
+
+def _tr_str(lang: str, pl_text: str, en_text: str) -> str:
+    return en_text if _normalize_lang(lang) == "en" else pl_text
+
+
+def _set_shared_lang(lang: str) -> None:
+    global _ACTIVE_LANG
+    with _ACTIVE_HOST_LOCK:
+        _ACTIVE_LANG = _normalize_lang(lang)
+
+
+def _get_shared_lang() -> str:
+    with _ACTIVE_HOST_LOCK:
+        return _ACTIVE_LANG
+
+
+def normalize_gcode_command(raw: str, lang: str = "pl") -> tuple[bool, str, str]:
     """Waliduje i normalizuje pojedyncza komende G/M/T/C."""
     cmd = (raw or "").strip()
     if not cmd:
-        return False, "", "Wpisz komendę G/M/T/C."
+        return False, "", _tr_str(lang, "Wpisz komendę G/M/T/C.", "Enter a G/M/T/C command.")
     if "\n" in cmd or "\r" in cmd:
-        return False, "", "Dozwolona jest jedna komenda na linię."
+        return False, "", _tr_str(lang, "Dozwolona jest jedna komenda na linię.", "Only one command per line is allowed.")
     if len(cmd) >= 127:
-        return False, "", "Komenda przekracza limit 126 znaków."
+        return False, "", _tr_str(lang, "Komenda przekracza limit 126 znaków.", "Command exceeds the 126-character limit.")
     if not VALID_CMD_RE.match(cmd):
-        return False, "", "Komenda musi zaczynać się od G, M, T lub C i numeru (np. G28, M503, C108)."
+        return False, "", _tr_str(
+            lang,
+            "Komenda musi zaczynać się od G, M, T lub C i numeru (np. G28, M503, C108).",
+            "Command must start with G, M, T, or C followed by a number (e.g. G28, M503, C108).",
+        )
     # Ujednolic tylko prefiks komendy (np. c108 -> C108), zachowujac wielkosc liter argumentow
     first_space = cmd.find(" ")
     if first_space > 0:
@@ -587,7 +616,7 @@ def parse_m420v_output(text: str) -> dict[str, Any]:
     return out
 
 
-def parse_m48_output(text: str) -> dict[str, Any]:
+def parse_m48_output(text: str, lang: str = "pl") -> dict[str, Any]:
     """Parsuje wynik testu powtarzalnosci sondy M48 (probki + Mean/Min/Max/Range/Sigma)."""
     samples: list[dict[str, Any]] = []
     mean_v: float | None = None
@@ -635,20 +664,20 @@ def parse_m48_output(text: str) -> dict[str, Any]:
         range_v = max_v - min_v
 
     rating = "unknown"
-    rating_label = "Brak danych"
+    rating_label = _tr_str(lang, "Brak danych", "No data")
     if sigma_v is not None:
         if sigma_v <= 0.005:
             rating = "ok"
-            rating_label = "Doskonała (<= 0.005 mm)"
+            rating_label = _tr_str(lang, "Doskonała (<= 0.005 mm)", "Excellent (<= 0.005 mm)")
         elif sigma_v <= 0.015:
             rating = "ok"
-            rating_label = "Bardzo dobra (<= 0.015 mm)"
+            rating_label = _tr_str(lang, "Bardzo dobra (<= 0.015 mm)", "Very good (<= 0.015 mm)")
         elif sigma_v <= 0.030:
             rating = "warn"
-            rating_label = "Przeciętna (<= 0.030 mm)"
+            rating_label = _tr_str(lang, "Przeciętna (<= 0.030 mm)", "Fair (<= 0.030 mm)")
         else:
             rating = "err"
-            rating_label = "Niestabilna (> 0.030 mm)"
+            rating_label = _tr_str(lang, "Niestabilna (> 0.030 mm)", "Unstable (> 0.030 mm)")
 
     return {
         "ok": (sigma_v is not None or bool(samples)),
@@ -704,7 +733,7 @@ def parse_g30_z(text: str) -> dict[str, float] | None:
     return None
 
 
-def compute_tramming_analysis(corners: dict[str, float], screw_pitch_mm: float = 0.70) -> dict[str, Any]:
+def compute_tramming_analysis(corners: dict[str, float], screw_pitch_mm: float = 0.70, lang: str = "pl") -> dict[str, Any]:
     """Oblicza odchylki naroznikow stolu i zalecane obroty pokretel M4 (CW=w dol, CCW=w gore)."""
     vals = [float(v) for v in corners.values() if isinstance(v, (int, float))]
     if not vals:
@@ -720,13 +749,13 @@ def compute_tramming_analysis(corners: dict[str, float], screw_pitch_mm: float =
         turns = abs(delta) / screw_pitch_mm
         minutes = int(round(turns * 60.0))
         if abs(delta) <= 0.02:
-            action = "OK (w normie)"
+            action = _tr_str(lang, "OK (w normie)", "OK (within tolerance)")
             direction = "ok"
         elif delta > 0:
-            action = f"CW ↻ (opuść o {minutes} min / {turns:.2f} obr.)"
+            action = _tr_str(lang, f"CW ↻ (opuść o {minutes} min / {turns:.2f} obr.)", f"CW ↻ (lower by {minutes} min / {turns:.2f} turns)")
             direction = "cw"
         else:
-            action = f"CCW ↺ (podnieś o {minutes} min / {turns:.2f} obr.)"
+            action = _tr_str(lang, f"CCW ↺ (podnieś o {minutes} min / {turns:.2f} obr.)", f"CCW ↺ (raise by {minutes} min / {turns:.2f} turns)")
             direction = "ccw"
         advice[key] = {
             "z": round(val, 4),
@@ -747,12 +776,12 @@ def compute_tramming_analysis(corners: dict[str, float], screw_pitch_mm: float =
     }
 
 
-def parse_thermal_stream(text: str, heater: str = "bed", target_default: float = 0.0) -> dict[str, Any]:
+def parse_thermal_stream(text: str, heater: str = "bed", target_default: float = 0.0, lang: str = "pl") -> dict[str, Any]:
     """Parsuje na zywo strumien temperatur/mocy/cykli podczas M303 lub M306 T."""
     points: list[dict[str, Any]] = []
     cycles_done = 0
     bias_seen = 0
-    phase = "Oczekiwanie na dane..."
+    phase = _tr_str(lang, "Oczekiwanie na dane...", "Waiting for data...")
     last_min: float | None = None
     last_max: float | None = None
 
@@ -761,15 +790,15 @@ def parse_thermal_stream(text: str, heater: str = "bed", target_default: float =
         low = line.lower()
 
         if "cooling to ambient" in low:
-            phase = "Chłodzenie do temp. otoczenia"
+            phase = _tr_str(lang, "Chłodzenie do temp. otoczenia", "Cooling to ambient temperature")
         elif "heating" in low or "mpc autotune start" in low:
-            phase = "Nagrzewanie / pomiar krzywej MPC"
+            phase = _tr_str(lang, "Nagrzewanie / pomiar krzywej MPC", "Heating / measuring MPC curve")
         elif "pid autotune start" in low:
-            phase = "Start nagrzewania PID stołu"
+            phase = _tr_str(lang, "Start nagrzewania PID stołu", "Starting Bed PID heating")
         elif "measuring" in low or "tuning" in low:
-            phase = "Pomiar parametrów termicznych"
+            phase = _tr_str(lang, "Pomiar parametrów termicznych", "Measuring thermal parameters")
         elif "finished" in low:
-            phase = "Kalibracja zakończona"
+            phase = _tr_str(lang, "Kalibracja zakończona", "Calibration finished")
 
         m_b = re.search(r"\bmin:\s*([+-]?\d+(?:\.\d+)?)\s+max:\s*([+-]?\d+(?:\.\d+)?)", line, re.IGNORECASE)
         if m_b:
@@ -779,7 +808,7 @@ def parse_thermal_stream(text: str, heater: str = "bed", target_default: float =
             bias_seen += 1
         if re.search(r"\bKp:\s*[+-]?\d+", line):
             cycles_done += 1
-            phase = f"Zakończono cykl pomiarowy #{cycles_done}"
+            phase = _tr_str(lang, f"Zakończono cykl pomiarowy #{cycles_done}", f"Completed measurement cycle #{cycles_done}")
 
         # Wyciagnij linie temperatur Marlina: T:26.0 /0.0 B:57.8 /0.0 @:0 B@:127
         if heater == "bed":
@@ -904,61 +933,73 @@ def _fmt_gcode_num(val: float) -> str:
     return "0" if txt in ("-0", "") else txt
 
 
-def _parse_req_finite(raw: dict[str, Any], key: str, label: str, lo: float, hi: float) -> tuple[bool, float, str]:
+def _parse_req_finite(raw: dict[str, Any], key: str, label: str, lo: float, hi: float, lang: str = "pl") -> tuple[bool, float, str]:
     val = raw.get(key)
     if val is None or str(val).strip() == "":
-        return False, 0.0, f"Pole {label} jest wymagane."
+        return False, 0.0, _tr_str(lang, f"Pole {label} jest wymagane.", f"Field {label} is required.")
     try:
         num = float(val)
     except (TypeError, ValueError):
-        return False, 0.0, f"Pole {label} musi być liczbą."
+        return False, 0.0, _tr_str(lang, f"Pole {label} musi być liczbą.", f"Field {label} must be a number.")
     if not math.isfinite(num) or num < lo or num > hi:
-        return False, 0.0, f"Pole {label} musi mieścić się w zakresie {lo:g}..{hi:g} mm."
+        return False, 0.0, _tr_str(lang, f"Pole {label} musi mieścić się w zakresie {lo:g}..{hi:g} mm.", f"Field {label} must be within {lo:g}..{hi:g} mm.")
     return True, round(num, 2), ""
 
 
-def validate_kinematics_config(raw: dict[str, Any], require_park: bool = True) -> tuple[bool, dict[str, Any], str]:
+def validate_kinematics_config(raw: dict[str, Any], require_park: bool = True, lang: str = "pl") -> tuple[bool, dict[str, Any], str]:
     """Waliduje relacje kinematyczne C100-C102 oraz punkt parkowania C125."""
     if not isinstance(raw, dict):
-        return False, {}, "Brak danych konfiguracji kinematyki."
+        return False, {}, _tr_str(lang, "Brak danych konfiguracji kinematyki.", "Missing kinematics configuration data.")
 
-    ok, x_min, err = _parse_req_finite(raw, "c100X", "C100 Min X", -50.0, 100.0)
+    ok, x_min, err = _parse_req_finite(raw, "c100X", "C100 Min X", -50.0, 100.0, lang=lang)
     if not ok:
         return False, {}, err
-    ok, y_min, err = _parse_req_finite(raw, "c100Y", "C100 Min Y", -50.0, 100.0)
+    ok, y_min, err = _parse_req_finite(raw, "c100Y", "C100 Min Y", -50.0, 100.0, lang=lang)
     if not ok:
         return False, {}, err
 
     raw_z_min = raw.get("c100Z")
     z_min: float | None = None
     if raw_z_min is not None and str(raw_z_min).strip() != "":
-        ok, z_min, err = _parse_req_finite(raw, "c100Z", "C100 Min Z", -50.0, 100.0)
+        ok, z_min, err = _parse_req_finite(raw, "c100Z", "C100 Min Z", -50.0, 100.0, lang=lang)
         if not ok:
             return False, {}, err
 
-    ok, x_max, err = _parse_req_finite(raw, "c101X", "C101 Max X", 50.0, 400.0)
+    ok, x_max, err = _parse_req_finite(raw, "c101X", "C101 Max X", 50.0, 400.0, lang=lang)
     if not ok:
         return False, {}, err
-    ok, y_max, err = _parse_req_finite(raw, "c101Y", "C101 Max Y", 50.0, 400.0)
+    ok, y_max, err = _parse_req_finite(raw, "c101Y", "C101 Max Y", 50.0, 400.0, lang=lang)
     if not ok:
         return False, {}, err
-    ok, z_max, err = _parse_req_finite(raw, "c101Z", "C101 Max Z", 50.0, 400.0)
+    ok, z_max, err = _parse_req_finite(raw, "c101Z", "C101 Max Z", 50.0, 400.0, lang=lang)
     if not ok:
         return False, {}, err
 
-    ok, bed_x, err = _parse_req_finite(raw, "c102X", "C102 Stół X", 50.0, 400.0)
+    ok, bed_x, err = _parse_req_finite(raw, "c102X", _tr_str(lang, "C102 Stół X", "C102 Bed X"), 50.0, 400.0, lang=lang)
     if not ok:
         return False, {}, err
-    ok, bed_y, err = _parse_req_finite(raw, "c102Y", "C102 Stół Y", 50.0, 400.0)
+    ok, bed_y, err = _parse_req_finite(raw, "c102Y", _tr_str(lang, "C102 Stół Y", "C102 Bed Y"), 50.0, 400.0, lang=lang)
     if not ok:
         return False, {}, err
 
     if not (x_min < bed_x <= x_max):
-        return False, {}, f"Wymagane: C100 Min X ({_fmt_gcode_num(x_min)}) < Stół X C102 ({_fmt_gcode_num(bed_x)}) ≤ C101 Max X ({_fmt_gcode_num(x_max)})."
+        return False, {}, _tr_str(
+            lang,
+            f"Wymagane: C100 Min X ({_fmt_gcode_num(x_min)}) < Stół X C102 ({_fmt_gcode_num(bed_x)}) ≤ C101 Max X ({_fmt_gcode_num(x_max)}).",
+            f"Required: C100 Min X ({_fmt_gcode_num(x_min)}) < Bed X C102 ({_fmt_gcode_num(bed_x)}) ≤ C101 Max X ({_fmt_gcode_num(x_max)}).",
+        )
     if not (y_min < bed_y <= y_max):
-        return False, {}, f"Wymagane: C100 Min Y ({_fmt_gcode_num(y_min)}) < Stół Y C102 ({_fmt_gcode_num(bed_y)}) ≤ C101 Max Y ({_fmt_gcode_num(y_max)})."
+        return False, {}, _tr_str(
+            lang,
+            f"Wymagane: C100 Min Y ({_fmt_gcode_num(y_min)}) < Stół Y C102 ({_fmt_gcode_num(bed_y)}) ≤ C101 Max Y ({_fmt_gcode_num(y_max)}).",
+            f"Required: C100 Min Y ({_fmt_gcode_num(y_min)}) < Bed Y C102 ({_fmt_gcode_num(bed_y)}) ≤ C101 Max Y ({_fmt_gcode_num(y_max)}).",
+        )
     if z_min is not None and z_min >= z_max:
-        return False, {}, f"Wymagane: C100 Min Z ({_fmt_gcode_num(z_min)}) < C101 Max Z ({_fmt_gcode_num(z_max)})."
+        return False, {}, _tr_str(
+            lang,
+            f"Wymagane: C100 Min Z ({_fmt_gcode_num(z_min)}) < C101 Max Z ({_fmt_gcode_num(z_max)}).",
+            f"Required: C100 Min Z ({_fmt_gcode_num(z_min)}) < C101 Max Z ({_fmt_gcode_num(z_max)}).",
+        )
 
     c100_cmd = f"C100 X{_fmt_gcode_num(x_min)} Y{_fmt_gcode_num(y_min)}"
     if z_min is not None:
@@ -982,23 +1023,35 @@ def validate_kinematics_config(raw: dict[str, Any], require_park: bool = True) -
 
     has_park = require_park or any(k in raw for k in ("c125X", "c125Y", "c125Z"))
     if has_park:
-        ok, park_x, err = _parse_req_finite(raw, "c125X", "C125 Park X", -50.0, 400.0)
+        ok, park_x, err = _parse_req_finite(raw, "c125X", "C125 Park X", -50.0, 400.0, lang=lang)
         if not ok:
             return False, {}, err
-        ok, park_y, err = _parse_req_finite(raw, "c125Y", "C125 Park Y", -50.0, 400.0)
+        ok, park_y, err = _parse_req_finite(raw, "c125Y", "C125 Park Y", -50.0, 400.0, lang=lang)
         if not ok:
             return False, {}, err
-        ok, park_z, err = _parse_req_finite(raw, "c125Z", "C125 Park Z", -50.0, 400.0)
+        ok, park_z, err = _parse_req_finite(raw, "c125Z", "C125 Park Z", -50.0, 400.0, lang=lang)
         if not ok:
             return False, {}, err
 
         z_floor = z_min if z_min is not None else 0.0
         if not (x_min <= park_x <= x_max):
-            return False, {}, f"C125 Park X ({_fmt_gcode_num(park_x)}) musi mieścić się w C100..C101 X ({_fmt_gcode_num(x_min)}..{_fmt_gcode_num(x_max)})."
+            return False, {}, _tr_str(
+                lang,
+                f"C125 Park X ({_fmt_gcode_num(park_x)}) musi mieścić się w C100..C101 X ({_fmt_gcode_num(x_min)}..{_fmt_gcode_num(x_max)}).",
+                f"C125 Park X ({_fmt_gcode_num(park_x)}) must be within C100..C101 X ({_fmt_gcode_num(x_min)}..{_fmt_gcode_num(x_max)}).",
+            )
         if not (y_min <= park_y <= y_max):
-            return False, {}, f"C125 Park Y ({_fmt_gcode_num(park_y)}) musi mieścić się w C100..C101 Y ({_fmt_gcode_num(y_min)}..{_fmt_gcode_num(y_max)})."
+            return False, {}, _tr_str(
+                lang,
+                f"C125 Park Y ({_fmt_gcode_num(park_y)}) musi mieścić się w C100..C101 Y ({_fmt_gcode_num(y_min)}..{_fmt_gcode_num(y_max)}).",
+                f"C125 Park Y ({_fmt_gcode_num(park_y)}) must be within C100..C101 Y ({_fmt_gcode_num(y_min)}..{_fmt_gcode_num(y_max)}).",
+            )
         if not (z_floor <= park_z <= z_max):
-            return False, {}, f"C125 Park Z ({_fmt_gcode_num(park_z)}) musi mieścić się w {_fmt_gcode_num(z_floor)}..{_fmt_gcode_num(z_max)}."
+            return False, {}, _tr_str(
+                lang,
+                f"C125 Park Z ({_fmt_gcode_num(park_z)}) musi mieścić się w {_fmt_gcode_num(z_floor)}..{_fmt_gcode_num(z_max)}.",
+                f"C125 Park Z ({_fmt_gcode_num(park_z)}) must be within {_fmt_gcode_num(z_floor)}..{_fmt_gcode_num(z_max)}.",
+            )
 
         clean["c125X"] = park_x
         clean["c125Y"] = park_y
@@ -1008,23 +1061,24 @@ def validate_kinematics_config(raw: dict[str, Any], require_park: bool = True) -
     return True, clean, ""
 
 
-def validate_c104_temp(raw_temp: Any, allow_above_ptfe: bool = False) -> tuple[bool, int, str]:
+def validate_c104_temp(raw_temp: Any, allow_above_ptfe: bool = False, lang: str = "pl") -> tuple[bool, int, str]:
     """Waliduje limit maksymalnej temperatury hotendu (C104 U1 T_) z ochrona PTFE <= 260 C."""
     if raw_temp is None or str(raw_temp).strip() == "":
-        return False, 0, "Podaj maksymalną temperaturę hotendu (200..320°C)."
+        return False, 0, _tr_str(lang, "Podaj maksymalną temperaturę hotendu (200..320°C).", "Enter maximum hotend temperature (200..320°C).")
     try:
         temp_f = float(raw_temp)
     except (TypeError, ValueError):
-        return False, 0, "Temperatura C104 musi być liczbą całkowitą."
+        return False, 0, _tr_str(lang, "Temperatura C104 musi być liczbą całkowitą.", "C104 temperature must be an integer.")
     if not math.isfinite(temp_f):
-        return False, 0, "Nieprawidłowa wartość temperatury C104."
+        return False, 0, _tr_str(lang, "Nieprawidłowa wartość temperatury C104.", "Invalid C104 temperature value.")
     temp = int(round(temp_f))
     if temp < 200 or temp > 320:
-        return False, temp, "Temperatura C104 musi mieścić się w zakresie 200..320°C."
+        return False, temp, _tr_str(lang, "Temperatura C104 musi mieścić się w zakresie 200..320°C.", "C104 temperature must be within 200..320°C.")
     if temp > 260 and not allow_above_ptfe:
-        return False, temp, (
-            f"Limit {temp}°C przekracza bezpieczne 260°C dla łącznika PTFE — "
-            "zaznacz potwierdzenie posiadania hotendu all-metal."
+        return False, temp, _tr_str(
+            lang,
+            f"Limit {temp}°C przekracza bezpieczne 260°C dla łącznika PTFE — zaznacz potwierdzenie posiadania hotendu all-metal.",
+            f"Limit {temp}°C exceeds the safe 260°C for a PTFE heatbreak — check the all-metal hotend confirmation.",
         )
     return True, temp, ""
 
@@ -2693,80 +2747,84 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="header-top">
       <div class="title-wrap">
         <h1>MRiscoC Panel &mdash; Ender 3 V2 Bridge</h1>
-        <div class="sub" id="sysMeta">Łączenie z mostkiem ESP32-S3...</div>
+        <div class="sub" id="sysMeta" data-i18n="sys_connecting">Łączenie z mostkiem ESP32-S3...</div>
       </div>
       <div class="badges">
-        <span id="httpBadge" class="badge warn">Łączenie...</span>
-        <span id="usbBadge" class="badge err">USB: Offline</span>
-        <span id="sdBadge" class="badge warn">SD: Bezczynna</span>
+        <span id="httpBadge" class="badge warn" data-i18n="badge_connecting">Łączenie...</span>
+        <span id="usbBadge" class="badge err" data-i18n="usb_offline_badge">USB: Offline</span>
+        <span id="sdBadge" class="badge warn" data-i18n="sd_idle_badge">SD: Bezczynna</span>
         <span id="quickTempBadge" class="badge warn">T: -- / -- | B: -- / --</span>
+        <span class="lang-switch" role="group" aria-label="Language" style="display:inline-flex;gap:4px;margin-left:4px;">
+          <button type="button" class="chip active" id="langBtnPl" onclick="setLang('pl')" title="Polski">PL</button>
+          <button type="button" class="chip" id="langBtnEn" onclick="setLang('en')" title="English">EN</button>
+        </span>
       </div>
     </div>
     <div class="row">
-      <span class="sub">Host:</span>
+      <span class="sub" data-i18n="host_lbl">Host:</span>
       <input id="hostInput" type="text" class="grow" placeholder="http://ender3v2.local" value="http://ender3v2.local">
       <button class="chip" onclick="setHostPreset('http://ender3v2.local')">ender3v2.local</button>
       <button class="chip" onclick="setHostPreset('http://192.168.0.205')">192.168.0.205</button>
-      <button onclick="saveHost()">Zapisz i połącz</button>
+      <button onclick="saveHost()" data-i18n="btn_save_connect">Zapisz i połącz</button>
       <button class="chip" id="connOptsBtn" onclick="toggleConnOpts()">Opcje ▾</button>
-      <button class="sec" onclick="postAction('refresh')">Odśwież</button>
+      <button class="sec" onclick="postAction('refresh')" data-i18n="btn_refresh">Odśwież</button>
       <button class="sec" onclick="execCmd('G28')">G28</button>
       <button class="sec" onclick="execCmd('M84')">M84</button>
       <button class="warn" onclick="execCmd('C108')">C108</button>
-      <button class="danger" onclick="sendPreset(0, 0)">Stop Grzania</button>
+      <button class="danger" onclick="sendPreset(0, 0)" data-i18n="btn_stop_heat">Stop Grzania</button>
     </div>
     <div id="connOptsWrap" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid var(--card-border);">
       <div class="row">
-        <span class="sub">Fallback HTTP:</span>
-        <input id="fallbackHostInput" type="text" class="grow" placeholder="opcjonalnie, np. http://192.168.0.205 (puste = wyłącz)" value="http://192.168.0.205">
-        <span class="sub">Odświeżanie (s):</span>
+        <span class="sub" data-i18n="lbl_fallback_http">Fallback HTTP:</span>
+        <input id="fallbackHostInput" type="text" class="grow" data-i18n-placeholder="ph_fallback_host" placeholder="opcjonalnie, np. http://192.168.0.205 (puste = wyłącz)" value="http://192.168.0.205">
+        <span class="sub" data-i18n="lbl_poll_interval">Odświeżanie (s):</span>
         <input id="pollIntervalInput" type="number" class="num-in" min="1" max="10" step="0.5" value="2">
-        <button onclick="saveHost()">Zastosuj opcje</button>
+        <button onclick="saveHost()" data-i18n="btn_apply_opts">Zastosuj opcje</button>
       </div>
-      <div class="sub" style="margin-top:4px;">Własny host spoza <code>ender3v2.local</code> / <code>192.168.0.205</code> wymaga też dopisania w <code>orca.request_permissions(network=[...])</code>.</div>
+      <div class="sub" style="margin-top:4px;" data-i18n-html="hint_custom_host">Własny host spoza <code>ender3v2.local</code> / <code>192.168.0.205</code> wymaga też dopisania w <code>orca.request_permissions(network=[...])</code>.</div>
     </div>
     <progress id="sdProg" value="0" max="100"></progress>
     <div id="calibBar" class="calib-bar">
-      <span id="calibStepText">Kalibracja w toku...</span>
-      <button class="warn" onclick="execCmd('C108')">Wyślij C108</button>
+      <span id="calibStepText" data-i18n="calib_in_progress">Kalibracja w toku...</span>
+      <button class="warn" onclick="execCmd('C108')" data-i18n="btn_send_c108">Wyślij C108</button>
     </div>
     <div id="statusBanner" class="banner info">
       <span id="statusBannerText"></span>
-      <button type="button" class="banner-close" onclick="dismissBanner()" title="Ukryj komunikat" aria-label="Ukryj komunikat">&times;</button>
+      <button type="button" class="banner-close" onclick="dismissBanner()" data-i18n-title="btn_hide_banner" title="Ukryj komunikat" aria-label="Ukryj komunikat">&times;</button>
     </div>
   </div>
 
   <div class="tabs">
-    <button class="tab-btn active" id="tabBtn-main" onclick="switchTab('main')">Sterowanie i Wykres</button>
-    <button class="tab-btn" id="tabBtn-level" onclick="switchTab('level')">Poziomowanie i Sonda</button>
-    <button class="tab-btn" id="tabBtn-thermal" onclick="switchTab('thermal')">Termika (MPC &amp; PID)</button>
-    <button class="tab-btn" id="tabBtn-kinematics" onclick="switchTab('kinematics')">Kinematyka (C100–C125)</button>
-    <button class="tab-btn" id="tabBtn-lcd" onclick="switchTab('lcd')">Motywy LCD (C11)</button>
-    <button class="tab-btn" id="tabBtn-sd" onclick="switchTab('sd')">Karta SD</button>
-    <button class="tab-btn" id="tabBtn-slicing" onclick="switchTab('slicing')">Slicing i Miniatury</button>
-    <button class="tab-btn" id="tabBtn-console" onclick="switchTab('console')">Konsola i Backup C10</button>
+    <button class="tab-btn active" id="tabBtn-main" onclick="switchTab('main')" data-i18n="tab_main">Sterowanie i Wykres</button>
+    <button class="tab-btn" id="tabBtn-level" onclick="switchTab('level')" data-i18n="tab_level">Poziomowanie i Sonda</button>
+    <button class="tab-btn" id="tabBtn-thermal" onclick="switchTab('thermal')" data-i18n="tab_thermal">Termika (MPC &amp; PID)</button>
+    <button class="tab-btn" id="tabBtn-kinematics" onclick="switchTab('kinematics')" data-i18n="tab_kinematics">Kinematyka (C100–C125)</button>
+    <button class="tab-btn" id="tabBtn-lcd" onclick="switchTab('lcd')" data-i18n="tab_lcd">Motywy LCD (C11)</button>
+    <button class="tab-btn" id="tabBtn-sd" onclick="switchTab('sd')" data-i18n="tab_sd">Karta SD</button>
+    <button class="tab-btn" id="tabBtn-slicing" onclick="switchTab('slicing')" data-i18n="tab_slicing">Slicing i Miniatury</button>
+    <button class="tab-btn" id="tabBtn-console" onclick="switchTab('console')" data-i18n="tab_console">Konsola i Backup C10</button>
   </div>
 
   <!-- TAB 1: STEROWANIE I WYKRES -->
   <div id="tab-main" class="tab-panel active">
     <div class="grid-2">
       <div class="card">
-        <div class="section-title">Dysza (Hotend)</div>
+        <div class="section-title" data-i18n="hdr_hotend">Dysza (Hotend)</div>
         <div class="temp-val" id="hotendActual">--.- &deg;C</div>
         <div class="sub" id="hotendTarget">Cel: -- &deg;C</div>
         <div class="row">
           <input id="hotendIn" type="number" min="0" max="275" step="1" class="num-in" placeholder="205">
-          <button onclick="setSingleTemp('hotend')">Ustaw dyszę</button>
+          <button onclick="setSingleTemp('hotend')" data-i18n="btn_set_hotend">Ustaw dyszę</button>
           <button class="sec" onclick="sendPreset(0, null)">OFF</button>
         </div>
       </div>
       <div class="card">
-        <div class="section-title">Stół (Bed)</div>
+        <div class="section-title" data-i18n="hdr_bed">Stół (Bed)</div>
         <div class="temp-val" id="bedActual">--.- &deg;C</div>
         <div class="sub" id="bedTarget">Cel: -- &deg;C</div>
         <div class="row">
           <input id="bedIn" type="number" min="0" max="110" step="1" class="num-in" placeholder="60">
-          <button onclick="setSingleTemp('bed')">Ustaw stół</button>
+          <button onclick="setSingleTemp('bed')" data-i18n="btn_set_bed">Ustaw stół</button>
           <button class="sec" onclick="sendPreset(null, 0)">OFF</button>
         </div>
       </div>
@@ -2775,8 +2833,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="header-top">
         <div>
-          <div class="section-title" style="margin:0;">Wykres temperatury i nastawy (Setpoint)</div>
-          <div class="sub">Dysza: pomarańczowy ciągły / przerywany cel &bull; Stół: niebieski ciągły / przerywany cel</div>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_temp_chart">Wykres temperatury i nastawy (Setpoint)</div>
+          <div class="sub" data-i18n-html="sub_temp_chart">Dysza: pomarańczowy ciągły / przerywany cel &bull; Stół: niebieski ciągły / przerywany cel</div>
         </div>
         <div class="row" style="margin-top:0;">
           <button class="chip active" id="win5" onclick="setChartWindow(5)">5 min</button>
@@ -2784,9 +2842,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
           <button class="chip" id="win30" onclick="setChartWindow(30)">30 min</button>
           <label class="chk">
             <input id="chartAutoScale" type="checkbox" checked onchange="drawTempChart()">
-            Auto skala Y
+            <span data-i18n="chk_auto_y">Auto skala Y</span>
           </label>
-          <button class="sec" onclick="clearTempHistory()">Wyczyść</button>
+          <button class="sec" onclick="clearTempHistory()" data-i18n="btn_clear">Wyczyść</button>
         </div>
       </div>
       <div class="canvas-wrap">
@@ -2798,33 +2856,33 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="grid-2">
       <div class="card">
         <div class="header-top">
-          <div class="section-title" style="margin:0;">Presety grzania filamentów</div>
-          <button class="chip" onclick="togglePresetEditor()">Edytuj presety</button>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_presets">Presety grzania filamentów</div>
+          <button class="chip" onclick="togglePresetEditor()" data-i18n="btn_edit_presets">Edytuj presety</button>
         </div>
         <div id="presetButtonsRow" class="row"></div>
-        <div class="sub" style="margin-top:8px;">Uwaga: dla fabrycznego łącznika PTFE nie przekraczaj 260&deg;C.</div>
+        <div class="sub" style="margin-top:8px;" data-i18n="hint_ptfe_260">Uwaga: dla fabrycznego łącznika PTFE nie przekraczaj 260&deg;C.</div>
 
         <div id="presetEditorBox" class="subcard" style="display:none;">
-          <div class="section-title">Edytor presetów (zapis w konfiguracji pluginu OrcaSlicer)</div>
+          <div class="section-title" data-i18n="hdr_preset_editor">Edytor presetów (zapis w konfiguracji pluginu OrcaSlicer)</div>
           <div id="presetEditorRows"></div>
           <div class="row">
-            <button class="chip" onclick="addPresetRow()">+ Dodaj preset</button>
-            <button class="ok-btn" onclick="savePresets()">Zapisz presety</button>
-            <button class="sec" onclick="resetPresets()">Przywróć domyślne</button>
+            <button class="chip" onclick="addPresetRow()" data-i18n="btn_add_preset">+ Dodaj preset</button>
+            <button class="ok-btn" onclick="savePresets()" data-i18n="btn_save_presets">Zapisz presety</button>
+            <button class="sec" onclick="resetPresets()" data-i18n="btn_reset_presets">Przywróć domyślne</button>
           </div>
         </div>
       </div>
 
       <div class="card">
-        <div class="section-title">Szybkie akcje drukarki (MRiscoC)</div>
+        <div class="section-title" data-i18n="hdr_quick_actions">Szybkie akcje drukarki (MRiscoC)</div>
         <div class="row">
           <button onclick="execCmd('G28')">Home All (G28)</button>
-          <button class="sec" onclick="execCmd('M84')">Silniki OFF (M84)</button>
+          <button class="sec" onclick="execCmd('M84')" data-i18n="btn_motors_off">Silniki OFF (M84)</button>
           <button class="sec" onclick="execCmd('M115')">Info FW (M115)</button>
-          <button class="sec" onclick="syncM503(true)">Pobierz M503 + Siatkę</button>
-          <button class="warn" onclick="execCmd('C108')">Zamknij LCD (C108)</button>
+          <button class="sec" onclick="syncM503(true)" data-i18n="btn_fetch_m503_mesh">Pobierz M503 + Siatkę</button>
+          <button class="warn" onclick="execCmd('C108')" data-i18n="btn_dismiss_lcd">Zamknij LCD (C108)</button>
         </div>
-        <div class="sub" id="execStateText" style="margin-top:8px;">Gotowy. Transakcje /api/bridge/exec obsługują długie operacje do 600 s.</div>
+        <div class="sub" id="execStateText" style="margin-top:8px;" data-i18n="exec_ready_hint">Gotowy. Transakcje /api/bridge/exec obsługują długie operacje do 600 s.</div>
       </div>
     </div>
   </div>
@@ -2834,12 +2892,12 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="header-top">
         <div>
-          <div class="section-title" style="margin:0;">Synchronizacja nastaw poziomowania MRiscoC (UBL + BLTouch)</div>
-          <div class="sub" id="lvlMetaText">Kliknij „Pobierz z M503”, aby wczytać bieżące parametry C29, M851, C851 oraz siatkę M420 V.</div>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_lvl_sync">Synchronizacja nastaw poziomowania MRiscoC (UBL + BLTouch)</div>
+          <div class="sub" id="lvlMetaText" data-i18n="sub_lvl_sync">Kliknij „Pobierz z M503”, aby wczytać bieżące parametry C29, M851, C851 oraz siatkę M420 V.</div>
         </div>
         <div class="row" style="margin-top:0;">
-          <button onclick="syncM503(true)">Pobierz z M503 + M420 V</button>
-          <button class="sec" onclick="loadMeshOnly()">Odśwież M420 V</button>
+          <button onclick="syncM503(true)" data-i18n="btn_fetch_m503_m420">Pobierz z M503 + M420 V</button>
+          <button class="sec" onclick="loadMeshOnly()" data-i18n="btn_refresh_m420">Odśwież M420 V</button>
           <button class="warn" onclick="execCmd('C108')">C108 (LCD)</button>
         </div>
       </div>
@@ -2850,39 +2908,39 @@ PANEL_HTML = r"""<!DOCTYPE html>
       <div class="header-top">
         <div>
           <div class="section-title" style="margin:0;">Auto Build Mesh &mdash; UBL (C29 + G29 P1 / P3 + M420)</div>
-          <div class="sub">Konfiguracja siatki pomiarowej, budowanie UBL i wizualizacja topografii Z stołu.</div>
+          <div class="sub" data-i18n="sub_auto_build_mesh">Konfiguracja siatki pomiarowej, budowanie UBL i wizualizacja topografii Z stołu.</div>
         </div>
         <div class="badges">
-          <span id="meshStatusBadge" class="badge warn">Siatka niepobrana</span>
+          <span id="meshStatusBadge" class="badge warn" data-i18n="badge_mesh_none">Siatka niepobrana</span>
         </div>
       </div>
 
       <div class="grid-params">
-        <div class="field"><label>Lewy L (C29 L)</label><input id="c29L" type="number" step="1" value="26"></div>
-        <div class="field"><label>Prawy R (C29 R)</label><input id="c29R" type="number" step="1" value="204"></div>
-        <div class="field"><label>Przód F (C29 F)</label><input id="c29F" type="number" step="1" value="26"></div>
-        <div class="field"><label>Tył B (C29 B)</label><input id="c29B" type="number" step="1" value="204"></div>
-        <div class="field"><label>Punkty X (C29 X)</label><input id="c29X" type="number" min="3" max="15" value="5"></div>
-        <div class="field"><label>Punkty Y (C29 Y)</label><input id="c29Y" type="number" min="3" max="15" value="5"></div>
-        <div class="field"><label>Temp. stołu T (&deg;C)</label><input id="c29T" type="number" min="0" max="110" value="50"></div>
+        <div class="field"><label data-i18n="lbl_c29_l">Lewy L (C29 L)</label><input id="c29L" type="number" step="1" value="26"></div>
+        <div class="field"><label data-i18n="lbl_c29_r">Prawy R (C29 R)</label><input id="c29R" type="number" step="1" value="204"></div>
+        <div class="field"><label data-i18n="lbl_c29_f">Przód F (C29 F)</label><input id="c29F" type="number" step="1" value="26"></div>
+        <div class="field"><label data-i18n="lbl_c29_b">Tył B (C29 B)</label><input id="c29B" type="number" step="1" value="204"></div>
+        <div class="field"><label data-i18n="lbl_c29_x">Punkty X (C29 X)</label><input id="c29X" type="number" min="3" max="15" value="5"></div>
+        <div class="field"><label data-i18n="lbl_c29_y">Punkty Y (C29 Y)</label><input id="c29Y" type="number" min="3" max="15" value="5"></div>
+        <div class="field"><label data-i18n="lbl_c29_t">Temp. stołu T (&deg;C)</label><input id="c29T" type="number" min="0" max="110" value="50"></div>
         <div class="field"><label>Fade Z (M420 Z)</label><input id="m420Z" type="number" min="0" max="50" step="0.5" value="10"></div>
       </div>
 
       <div class="row">
-        <label class="chk"><input id="meshApplyC29" type="checkbox" checked> Zastosuj C29 przed G29</label>
-        <label class="chk"><input id="meshHeatBed" type="checkbox"> Nagrzej stół (M190 S[T])</label>
-        <label class="chk"><input id="meshHomeFirst" type="checkbox" checked> Najpierw G28</label>
+        <label class="chk"><input id="meshApplyC29" type="checkbox" checked> <span data-i18n="chk_apply_c29">Zastosuj C29 przed G29</span></label>
+        <label class="chk"><input id="meshHeatBed" type="checkbox"> <span data-i18n="chk_heat_bed">Nagrzej stół (M190 S[T])</span></label>
+        <label class="chk"><input id="meshHomeFirst" type="checkbox" checked> <span data-i18n="chk_home_first">Najpierw G28</span></label>
         <label class="chk"><input id="meshSmartFill" type="checkbox" checked> Smart Fill (G29 P3)</label>
-        <label class="chk"><input id="meshEnableAfter" type="checkbox" checked> Włącz M420 S1 po zakończeniu</label>
-        <label class="chk"><input id="meshDismissLcd" type="checkbox" checked> Zamknij podgląd LCD (C108)</label>
+        <label class="chk"><input id="meshEnableAfter" type="checkbox" checked> <span data-i18n="chk_enable_m420">Włącz M420 S1 po zakończeniu</span></label>
+        <label class="chk"><input id="meshDismissLcd" type="checkbox" checked> <span data-i18n="chk_dismiss_lcd">Zamknij podgląd LCD (C108)</span></label>
       </div>
 
       <div class="row">
         <button data-calib="1" onclick="buildMesh()">Auto Build Mesh (G29 P1)</button>
-        <button data-calib="1" class="sec" onclick="applyC29(false)">Zastosuj C29 w RAM</button>
-        <button data-calib="1" class="sec" onclick="loadMeshOnly()">Pobierz M420 V</button>
-        <button data-calib="1" class="sec" onclick="setLeveling(true)">Włącz M420 S1</button>
-        <button data-calib="1" class="sec" onclick="setLeveling(false)">Wyłącz M420 S0</button>
+        <button data-calib="1" class="sec" onclick="applyC29(false)" data-i18n="btn_apply_c29_ram">Zastosuj C29 w RAM</button>
+        <button data-calib="1" class="sec" onclick="loadMeshOnly()" data-i18n="btn_fetch_m420">Pobierz M420 V</button>
+        <button data-calib="1" class="sec" onclick="setLeveling(true)" data-i18n="btn_enable_m420">Włącz M420 S1</button>
+        <button data-calib="1" class="sec" onclick="setLeveling(false)" data-i18n="btn_disable_m420">Wyłącz M420 S0</button>
       </div>
       <div id="meshProgressText" class="sub" style="margin-top:6px;"></div>
 
@@ -2895,15 +2953,15 @@ PANEL_HTML = r"""<!DOCTYPE html>
           <div id="meshStatsRow" class="stat-row"></div>
         </div>
         <div>
-          <div class="section-title">Tabela wysokości Z (mm) &mdash; wiersze od tyłu (B) do przodu (F)</div>
-          <div id="meshTableWrap" class="sub">Kliknij „Pobierz M420 V” lub zbuduj nową siatkę.</div>
+          <div class="section-title" data-i18n-html="hdr_mesh_table">Tabela wysokości Z (mm) &mdash; wiersze od tyłu (B) do przodu (F)</div>
+          <div id="meshTableWrap" class="sub" data-i18n="sub_mesh_table_empty">Kliknij „Pobierz M420 V” lub zbuduj nową siatkę.</div>
         </div>
       </div>
 
       <div class="eeprom-box">
         <div>
-          <strong>Pamięć drukarki (wybór użytkownika):</strong>
-          <span class="sub">Nowa siatka pozostaje najpierw tylko w RAM. Zapisz wybranym slotem (0..6):</span>
+          <strong data-i18n="lbl_printer_mem">Pamięć drukarki (wybór użytkownika):</strong>
+          <span class="sub" data-i18n="sub_mesh_ram_slot">Nowa siatka pozostaje najpierw tylko w RAM. Zapisz wybranym slotem (0..6):</span>
         </div>
         <div class="row" style="margin-top:0;">
           <label class="sub">Slot:</label>
@@ -2916,8 +2974,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
             <option value="5">Slot 5</option>
             <option value="6">Slot 6</option>
           </select>
-          <button data-calib="1" class="sec" onclick="saveMeshSlot(false)">Zapisz slot (G29 S)</button>
-          <button data-calib="1" class="warn" onclick="saveMeshSlot(true)">Zapisz do EEPROM (G29 S + M500)</button>
+          <button data-calib="1" class="sec" onclick="saveMeshSlot(false)" data-i18n="btn_save_slot">Zapisz slot (G29 S)</button>
+          <button data-calib="1" class="warn" onclick="saveMeshSlot(true)" data-i18n="btn_save_slot_eeprom">Zapisz do EEPROM (G29 S + M500)</button>
         </div>
       </div>
     </div>
@@ -2926,51 +2984,51 @@ PANEL_HTML = r"""<!DOCTYPE html>
       <!-- BED TRAMMING -->
       <div class="card">
         <div class="header-top">
-          <div class="section-title" style="margin:0;">Bed Tramming (Poziomowanie narożników)</div>
-          <span id="tramRangeBadge" class="badge warn">Brak pomiaru</span>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_bed_tramming">Bed Tramming (Poziomowanie narożników)</div>
+          <span id="tramRangeBadge" class="badge warn" data-i18n="badge_no_meas">Brak pomiaru</span>
         </div>
-        <div class="sub" style="margin-top:4px;">Używa marginesów L/R/F/B z pola C29. <b>Pomiar 4× G30</b> wysyła wyniki do pluginu (wykres + kierunek pokręteł), a <b>C35</b> otwiera kreator bezpośrednio na LCD.</div>
+        <div class="sub" style="margin-top:4px;" data-i18n-html="sub_bed_tramming">Używa marginesów L/R/F/B z pola C29. <b>Pomiar 4× G30</b> wysyła wyniki do pluginu (wykres + kierunek pokręteł), a <b>C35</b> otwiera kreator bezpośrednio na LCD.</div>
         <div class="row">
-          <label class="chk"><input id="tramApplyC29" type="checkbox"> Wyślij C29 L/R/F/B najpierw</label>
-          <label class="chk"><input id="tramHomeFirst" type="checkbox" checked> Najpierw G28</label>
+          <label class="chk"><input id="tramApplyC29" type="checkbox"> <span data-i18n="chk_tram_c29">Wyślij C29 L/R/F/B najpierw</span></label>
+          <label class="chk"><input id="tramHomeFirst" type="checkbox" checked> <span data-i18n="chk_home_first">Najpierw G28</span></label>
         </div>
         <div class="row">
-          <button data-calib="1" onclick="runTramming('g30')">Pomiar 4 rogów + wizualizacja (G30)</button>
-          <button data-calib="1" class="sec" onclick="runTramming('c35')">Kreator LCD (C35)</button>
+          <button data-calib="1" onclick="runTramming('g30')" data-i18n="btn_tram_g30">Pomiar 4 rogów + wizualizacja (G30)</button>
+          <button data-calib="1" class="sec" onclick="runTramming('c35')" data-i18n="btn_tram_c35">Kreator LCD (C35)</button>
           <button class="warn" onclick="execCmd('C108')">C108 (LCD)</button>
-          <button data-calib="1" class="chip" onclick="runTramming('g35')">Test G35</button>
+          <button data-calib="1" class="chip" onclick="runTramming('g35')" data-i18n="btn_tram_g35">Test G35</button>
         </div>
         <div class="canvas-wrap">
           <canvas id="tramCanvas" height="210"></canvas>
         </div>
         <div class="bed-corners" id="tramCornersGrid">
-          <div class="corner-box"><div class="corner-title">Tył-Lewy (BL)</div><div class="sub" id="tramValBL">Czekam na pomiar</div></div>
-          <div class="corner-box"><div class="corner-title">Tył-Prawy (BR)</div><div class="sub" id="tramValBR">Czekam na pomiar</div></div>
-          <div class="corner-box"><div class="corner-title">Przód-Lewy (FL)</div><div class="sub" id="tramValFL">Czekam na pomiar</div></div>
-          <div class="corner-box"><div class="corner-title">Przód-Prawy (FR)</div><div class="sub" id="tramValFR">Czekam na pomiar</div></div>
+          <div class="corner-box"><div class="corner-title" data-i18n="corner_bl">Tył-Lewy (BL)</div><div class="sub" id="tramValBL" data-i18n="tram_waiting">Czekam na pomiar</div></div>
+          <div class="corner-box"><div class="corner-title" data-i18n="corner_br">Tył-Prawy (BR)</div><div class="sub" id="tramValBR" data-i18n="tram_waiting">Czekam na pomiar</div></div>
+          <div class="corner-box"><div class="corner-title" data-i18n="corner_fl">Przód-Lewy (FL)</div><div class="sub" id="tramValFL" data-i18n="tram_waiting">Czekam na pomiar</div></div>
+          <div class="corner-box"><div class="corner-title" data-i18n="corner_fr">Przód-Prawy (FR)</div><div class="sub" id="tramValFR" data-i18n="tram_waiting">Czekam na pomiar</div></div>
         </div>
-        <div id="tramResultText" class="sub" style="margin-top:8px;">Kliknij „Pomiar 4 rogów + wizualizacja (G30)”, aby zmierzyć stół i obliczyć obrót pokręteł M4 (CW=opuść, CCW=podnieś).</div>
-        <div class="sub" style="margin-top:6px; padding:6px 8px; border-left:3px solid #d97706; background:#1c1608; border-radius:4px;">
+        <div id="tramResultText" class="sub" style="margin-top:8px;" data-i18n="tram_result_hint">Kliknij „Pomiar 4 rogów + wizualizacja (G30)”, aby zmierzyć stół i obliczyć obrót pokręteł M4 (CW=opuść, CCW=podnieś).</div>
+        <div class="sub" style="margin-top:6px; padding:6px 8px; border-left:3px solid #d97706; background:#1c1608; border-radius:4px;" data-i18n-html="tram_c35_tip">
           <b>Wskazówka C35 / AML:</b> na tym firmware wynik <b>C35</b> pojawia się wyłącznie na pasku statusu LCD (dla wykresu w pluginie użyj <b>4× G30</b>). Po wcześniejszym użyciu <b>AML</b> (Adaptive Mesh Leveling) sprawdź/zresetuj marginesy <code>C29</code> przed poziomowaniem.
         </div>
         <div class="eeprom-box">
-          <span class="sub">Zapis marginesów C29:</span>
+          <span class="sub" data-i18n="lbl_save_c29_margins">Zapis marginesów C29:</span>
           <div class="row" style="margin-top:0;">
-            <button data-calib="1" class="sec" onclick="applyC29(false)">Tylko RAM</button>
-            <button data-calib="1" class="warn" onclick="applyC29(true)">Zapisz EEPROM (M500)</button>
+            <button data-calib="1" class="sec" onclick="applyC29(false)" data-i18n="btn_ram_only">Tylko RAM</button>
+            <button data-calib="1" class="warn" onclick="applyC29(true)" data-i18n="btn_save_eeprom_m500">Zapisz EEPROM (M500)</button>
           </div>
         </div>
       </div>
 
       <!-- TILT MESH -->
       <div class="card">
-        <div class="section-title">Tilt Mesh (Pochylenie aktywnej siatki G29 J)</div>
-        <div class="sub">Szybkie dopasowanie płaszczyzny zapisanej siatki przed drukiem bez pełnego sondowania 25 punktów.</div>
+        <div class="section-title" data-i18n="hdr_tilt_mesh">Tilt Mesh (Pochylenie aktywnej siatki G29 J)</div>
+        <div class="sub" data-i18n="sub_tilt_mesh">Szybkie dopasowanie płaszczyzny zapisanej siatki przed drukiem bez pełnego sondowania 25 punktów.</div>
         <div class="grid-params">
           <div class="field">
-            <label>Załaduj slot (G29 L)</label>
+            <label data-i18n="lbl_load_slot">Załaduj slot (G29 L)</label>
             <select id="tiltSlotSelect">
-              <option value="-1">Aktualna siatka w RAM</option>
+              <option value="-1" data-i18n="opt_current_ram_mesh">Aktualna siatka w RAM</option>
               <option value="0">Slot 0 (G29 L0)</option>
               <option value="1">Slot 1 (G29 L1)</option>
               <option value="2">Slot 2 (G29 L2)</option>
@@ -2981,29 +3039,29 @@ PANEL_HTML = r"""<!DOCTYPE html>
             </select>
           </div>
           <div class="field">
-            <label>Tryb Tilt (G29 J)</label>
+            <label data-i18n="lbl_tilt_mode">Tryb Tilt (G29 J)</label>
             <select id="tiltModeSelect">
-              <option value="J">G29 J (3 punkty &mdash; standard)</option>
-              <option value="J2">G29 J2 (siatka 2x2 = 4 pkt)</option>
-              <option value="J3">G29 J3 (siatka 3x3 = 9 pkt)</option>
+              <option value="J" data-i18n-html="opt_tilt_j">G29 J (3 punkty &mdash; standard)</option>
+              <option value="J2" data-i18n="opt_tilt_j2">G29 J2 (siatka 2x2 = 4 pkt)</option>
+              <option value="J3" data-i18n="opt_tilt_j3">G29 J3 (siatka 3x3 = 9 pkt)</option>
             </select>
           </div>
         </div>
         <div class="row">
-          <label class="chk"><input id="tiltHomeFirst" type="checkbox" checked> Najpierw G28</label>
-          <label class="chk"><input id="tiltEnableAfter" type="checkbox" checked> Włącz M420 S1 po Tilt</label>
+          <label class="chk"><input id="tiltHomeFirst" type="checkbox" checked> <span data-i18n="chk_home_first">Najpierw G28</span></label>
+          <label class="chk"><input id="tiltEnableAfter" type="checkbox" checked> <span data-i18n="chk_tilt_m420">Włącz M420 S1 po Tilt</span></label>
         </div>
         <div class="row">
-          <button data-calib="1" onclick="runTiltMesh()">Wykonaj Tilt Mesh (G29 J)</button>
+          <button data-calib="1" onclick="runTiltMesh()" data-i18n="btn_run_tilt">Wykonaj Tilt Mesh (G29 J)</button>
         </div>
         <div id="tiltDeltaWrap" class="subcard" style="display:none;">
-          <div class="section-title">Zmiana płaszczyzny po Tilt (Δ Z mm)</div>
+          <div class="section-title" data-i18n="hdr_tilt_delta">Zmiana płaszczyzny po Tilt (Δ Z mm)</div>
           <div id="tiltDeltaSummary" class="sub"></div>
           <div id="tiltDeltaTableWrap"></div>
         </div>
         <div class="eeprom-box">
-          <span class="sub">Tilt działa w RAM; zapisz zmodyfikowaną siatkę opcjonalnie:</span>
-          <button data-calib="1" class="warn" onclick="saveTiltSlot()">Zapisz wynik do slotu EEPROM (G29 S + M500)</button>
+          <span class="sub" data-i18n="sub_tilt_ram_save">Tilt działa w RAM; zapisz zmodyfikowaną siatkę opcjonalnie:</span>
+          <button data-calib="1" class="warn" onclick="saveTiltSlot()" data-i18n="btn_save_tilt_eeprom">Zapisz wynik do slotu EEPROM (G29 S + M500)</button>
         </div>
       </div>
     </div>
@@ -3013,70 +3071,70 @@ PANEL_HTML = r"""<!DOCTYPE html>
       <div class="header-top">
         <div>
           <div class="section-title" style="margin:0;">Probe Test &amp; BLTouch (M48 + M851 / C851)</div>
-          <div class="sub">Badanie powtarzalności sondy BLTouch oraz regulacja Z-offsetu i prędkości ProUI.</div>
+          <div class="sub" data-i18n="sub_probe_test">Badanie powtarzalności sondy BLTouch oraz regulacja Z-offsetu i prędkości ProUI.</div>
         </div>
-        <span id="probeQualityBadge" class="badge warn">Brak pomiaru M48</span>
+        <span id="probeQualityBadge" class="badge warn" data-i18n="badge_no_m48">Brak pomiaru M48</span>
       </div>
 
       <div class="grid-2" style="margin-top:8px;">
         <div class="subcard" style="margin-top:0;">
           <div class="header-top">
-            <div class="section-title" style="margin:0;">Parametry testu M48</div>
+            <div class="section-title" style="margin:0;" data-i18n="hdr_m48_params">Parametry testu M48</div>
             <span id="probeHsBadge" class="badge warn">HS Mode: ?</span>
           </div>
           <div class="grid-params">
-            <div class="field"><label>Próbki P (3..20)</label><input id="m48P" type="number" min="3" max="20" value="10"></div>
+            <div class="field"><label data-i18n="lbl_m48_p">Próbki P (3..20)</label><input id="m48P" type="number" min="3" max="20" value="10"></div>
             <div class="field">
-              <label title="Poziom szczegółowości odpowiedzi M48 wysyłanej po USB">Szczegóły logów (V)</label>
+              <label data-i18n="lbl_m48_v" data-i18n-title="title_m48_v" title="Poziom szczegółowości odpowiedzi M48 wysyłanej po USB">Szczegóły logów (V)</label>
               <select id="m48V">
-                <option value="4" selected>4 &mdash; Próbki + szczegóły (zalecane)</option>
-                <option value="2">2 &mdash; Próbki + średnia</option>
-                <option value="1">1 &mdash; Podstawowy</option>
-                <option value="0">0 &mdash; Tylko statystyka końcowa</option>
+                <option value="4" selected data-i18n-html="opt_m48_v4">4 &mdash; Próbki + szczegóły (zalecane)</option>
+                <option value="2" data-i18n-html="opt_m48_v2">2 &mdash; Próbki + średnia</option>
+                <option value="1" data-i18n-html="opt_m48_v1">1 &mdash; Podstawowy</option>
+                <option value="0" data-i18n-html="opt_m48_v0">0 &mdash; Tylko statystyka końcowa</option>
               </select>
             </div>
-            <div class="field"><label>X (opcjonalnie)</label><input id="m48X" type="number" step="1" placeholder="środek"></div>
-            <div class="field"><label>Y (opcjonalnie)</label><input id="m48Y" type="number" step="1" placeholder="środek"></div>
-            <div class="field" title="Liczba losowych odjazdów XY między pomiarami w celu wykrycia luzów pasków/wózków">
-              <label>Ruchy XY pomiędzy (L: 0..10)</label>
+            <div class="field"><label data-i18n="lbl_m48_x">X (opcjonalnie)</label><input id="m48X" type="number" step="1" data-i18n-placeholder="ph_center" placeholder="środek"></div>
+            <div class="field"><label data-i18n="lbl_m48_y">Y (opcjonalnie)</label><input id="m48Y" type="number" step="1" data-i18n-placeholder="ph_center" placeholder="środek"></div>
+            <div class="field" data-i18n-title="title_m48_l" title="Liczba losowych odjazdów XY między pomiarami w celu wykrycia luzów pasków/wózków">
+              <label data-i18n="lbl_m48_l">Ruchy XY pomiędzy (L: 0..10)</label>
               <input id="m48L" type="number" min="0" max="10" value="0">
             </div>
           </div>
           <div class="row">
-            <label class="chk" title="Chowa i wysuwa pin BLTouch między każdym pomiarem (koliduje z M401 S1 HS Mode)">
-              <input id="m48E" type="checkbox"> Schowaj/wysuń pin pomiędzy (E)
+            <label class="chk" data-i18n-title="title_m48_e" title="Chowa i wysuwa pin BLTouch między każdym pomiarem (koliduje z M401 S1 HS Mode)">
+              <input id="m48E" type="checkbox"> <span data-i18n="chk_m48_e">Schowaj/wysuń pin pomiędzy (E)</span>
             </label>
-            <label class="chk" title="Wyłącza M401 S0 przed testem M48 E i przywraca M401 S1 po jego zakończeniu">
-              <input id="m48TempDisableHs" type="checkbox" checked> Wyłącz tymczasowo HS (M401 S0) dla E
+            <label class="chk" data-i18n-title="title_m48_hs" title="Wyłącza M401 S0 przed testem M48 E i przywraca M401 S1 po jego zakończeniu">
+              <input id="m48TempDisableHs" type="checkbox" checked> <span data-i18n="chk_m48_hs">Wyłącz tymczasowo HS (M401 S0) dla E</span>
             </label>
           </div>
           <div class="row">
-            <label class="chk"><input id="m48HomeFirst" type="checkbox" checked> Najpierw G28</label>
-            <label class="chk"><input id="m48RestoreM420" type="checkbox"> Przywróć M420 S1 po M48</label>
+            <label class="chk"><input id="m48HomeFirst" type="checkbox" checked> <span data-i18n="chk_home_first">Najpierw G28</span></label>
+            <label class="chk"><input id="m48RestoreM420" type="checkbox"> <span data-i18n="chk_restore_m420">Przywróć M420 S1 po M48</span></label>
           </div>
           <div class="row">
-            <button data-calib="1" onclick="runProbeTest()">Uruchom Probe Test (M48)</button>
+            <button data-calib="1" onclick="runProbeTest()" data-i18n="btn_run_m48">Uruchom Probe Test (M48)</button>
           </div>
-          <div class="sub" style="margin-top:6px;">
+          <div class="sub" style="margin-top:6px;" data-i18n-html="hint_m48_params">
             <b>V</b> = ilość danych na wyjściu (V4 potrzebne do wykresu na żywo). <b>L</b> = losowe odjazdy XY między próbami (test luzów mechanicznych, 0 = w miejscu). <b>E</b> = chowanie igły po każdej próbce (wymaga wyłączonego trybu HS na czas testu).
           </div>
         </div>
 
         <div class="subcard" style="margin-top:0;">
-          <div class="section-title">Offset i parametry BLTouch (M851 + C851)</div>
+          <div class="section-title" data-i18n="hdr_probe_offsets">Offset i parametry BLTouch (M851 + C851)</div>
           <div class="grid-params">
             <div class="field"><label>Z-Offset (M851 Z)</label><input id="m851Z" type="number" step="0.01" value="-2.26"></div>
             <div class="field"><label>X-Offset (M851 X)</label><input id="m851X" type="number" step="0.1" value="-44.0"></div>
             <div class="field"><label>Y-Offset (M851 Y)</label><input id="m851Y" type="number" step="0.1" value="-6.0"></div>
-            <div class="field"><label>Prędkość Z (C851 S)</label><input id="c851S" type="number" min="60" max="1500" step="10" value="480"></div>
+            <div class="field"><label data-i18n="lbl_c851_s">Prędkość Z (C851 S)</label><input id="c851S" type="number" min="60" max="1500" step="10" value="480"></div>
             <div class="field"><label>Multi-Probe (C851 M)</label><input id="c851M" type="number" min="0" max="5" step="1" value="0"></div>
             <div class="field"><label>Z-Fix (C851 F)</label><input id="c851F" type="number" step="0.0001" value="0"></div>
           </div>
           <div class="eeprom-box">
-            <span class="sub">Zastosuj offsety:</span>
+            <span class="sub" data-i18n="lbl_apply_offsets">Zastosuj offsety:</span>
             <div class="row" style="margin-top:0;">
-              <button data-calib="1" class="sec" onclick="applyProbeOffset(false)">Tylko RAM</button>
-              <button data-calib="1" class="warn" onclick="applyProbeOffset(true)">Zapisz EEPROM (M500)</button>
+              <button data-calib="1" class="sec" onclick="applyProbeOffset(false)" data-i18n="btn_ram_only">Tylko RAM</button>
+              <button data-calib="1" class="warn" onclick="applyProbeOffset(true)" data-i18n="btn_save_eeprom_m500">Zapisz EEPROM (M500)</button>
             </div>
           </div>
         </div>
@@ -3084,8 +3142,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       <div class="subcard" style="margin-top:10px;">
         <div class="header-top">
-          <strong id="probeCountText">Wykonane pomiary: 0 / 0</strong>
-          <span id="probeLastSampleText" class="sub">Oczekiwanie na uruchomienie M48</span>
+          <strong id="probeCountText" data-i18n="probe_count_init">Wykonane pomiary: 0 / 0</strong>
+          <span id="probeLastSampleText" class="sub" data-i18n="probe_wait_init">Oczekiwanie na uruchomienie M48</span>
         </div>
         <progress id="probeProgressBar" value="0" max="10" style="display:block;margin-top:6px;"></progress>
       </div>
@@ -3104,28 +3162,28 @@ PANEL_HTML = r"""<!DOCTYPE html>
         <div class="header-top">
           <div>
             <div class="section-title" style="margin:0;">MPC Settings &mdash; Hotend (M306)</div>
-            <div class="sub">Model Predictive Control dla głowicy drukującej (E0).</div>
+            <div class="sub" data-i18n="sub_mpc">Model Predictive Control dla głowicy drukującej (E0).</div>
           </div>
-          <button class="chip" onclick="syncM503(false)">Odczytaj M503</button>
+          <button class="chip" onclick="syncM503(false)" data-i18n="btn_read_m503">Odczytaj M503</button>
         </div>
 
         <div class="grid-params">
-          <div class="field"><label>P (Moc grzałki W)</label><input id="mpcP" type="number" step="0.01" value="40.00"></div>
-          <div class="field"><label>C (Pojemność J/K)</label><input id="mpcC" type="number" step="0.01" value="13.27"></div>
-          <div class="field"><label>R (Czujnik)</label><input id="mpcR" type="number" step="0.0001" value="1.0633"></div>
-          <div class="field"><label>A (Otoczenie)</label><input id="mpcA" type="number" step="0.0001" value="0.0918"></div>
-          <div class="field"><label>F (Wentylator)</label><input id="mpcF" type="number" step="0.0001" value="0.1008"></div>
-          <div class="field"><label>H (Filament)</label><input id="mpcH" type="number" step="0.0001" value="0.0056"></div>
+          <div class="field"><label data-i18n="lbl_mpc_p">P (Moc grzałki W)</label><input id="mpcP" type="number" step="0.01" value="40.00"></div>
+          <div class="field"><label data-i18n="lbl_mpc_c">C (Pojemność J/K)</label><input id="mpcC" type="number" step="0.01" value="13.27"></div>
+          <div class="field"><label data-i18n="lbl_mpc_r">R (Czujnik)</label><input id="mpcR" type="number" step="0.0001" value="1.0633"></div>
+          <div class="field"><label data-i18n="lbl_mpc_a">A (Otoczenie)</label><input id="mpcA" type="number" step="0.0001" value="0.0918"></div>
+          <div class="field"><label data-i18n="lbl_mpc_f">F (Wentylator)</label><input id="mpcF" type="number" step="0.0001" value="0.1008"></div>
+          <div class="field"><label data-i18n="lbl_mpc_h">H (Filament)</label><input id="mpcH" type="number" step="0.0001" value="0.0056"></div>
         </div>
 
         <div class="subcard">
           <div class="section-title">Autotune MPC (M306 T)</div>
           <div class="row" style="margin-top:4px;">
-            <label class="sub">Temp. docelowa S (&deg;C):</label>
+            <label class="sub" data-i18n-html="lbl_target_temp_s">Temp. docelowa S (&deg;C):</label>
             <input id="mpcTuneTemp" type="number" min="150" max="275" value="200" class="num-in">
-            <button data-calib="1" onclick="runMpcAutotune()">Uruchom M306 T</button>
+            <button data-calib="1" onclick="runMpcAutotune()" data-i18n="btn_run_mpc">Uruchom M306 T</button>
           </div>
-          <div id="mpcPhaseText" class="sub" style="margin-top:6px;">Gotowy do autotune MPC (M306 T). Limit czasu: 20 min. PTFE max 260&deg;C.</div>
+          <div id="mpcPhaseText" class="sub" style="margin-top:6px;" data-i18n-html="mpc_ready_hint">Gotowy do autotune MPC (M306 T). Limit czasu: 20 min. PTFE max 260&deg;C.</div>
           <div class="canvas-wrap">
             <canvas id="mpcCanvas" height="180"></canvas>
           </div>
@@ -3133,10 +3191,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
         </div>
 
         <div class="eeprom-box">
-          <span class="sub">Wybór zapisu parametrów MPC:</span>
+          <span class="sub" data-i18n="lbl_save_mpc_choice">Wybór zapisu parametrów MPC:</span>
           <div class="row" style="margin-top:0;">
-            <button data-calib="1" class="sec" onclick="applyMpc(false)">Zastosuj w RAM (M306)</button>
-            <button data-calib="1" class="warn" onclick="applyMpc(true)">Zapisz EEPROM (M306 + M500)</button>
+            <button data-calib="1" class="sec" onclick="applyMpc(false)" data-i18n="btn_apply_ram_m306">Zastosuj w RAM (M306)</button>
+            <button data-calib="1" class="warn" onclick="applyMpc(true)" data-i18n="btn_save_eeprom_m306">Zapisz EEPROM (M306 + M500)</button>
           </div>
         </div>
       </div>
@@ -3145,10 +3203,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
       <div class="card">
         <div class="header-top">
           <div>
-            <div class="section-title" style="margin:0;">Bed PID Settings &mdash; Stół (M304 / M303)</div>
-            <div class="sub">Strojenie regulatora PID grzałki stołu (E-1).</div>
+            <div class="section-title" style="margin:0;" data-i18n-html="hdr_bed_pid">Bed PID Settings &mdash; Stół (M304 / M303)</div>
+            <div class="sub" data-i18n="sub_bed_pid">Strojenie regulatora PID grzałki stołu (E-1).</div>
           </div>
-          <button class="chip" onclick="syncM503(false)">Odczytaj M503</button>
+          <button class="chip" onclick="syncM503(false)" data-i18n="btn_read_m503">Odczytaj M503</button>
         </div>
 
         <div class="grid-params">
@@ -3160,15 +3218,15 @@ PANEL_HTML = r"""<!DOCTYPE html>
         <div class="subcard">
           <div class="section-title">Autotune Bed PID (M303 E-1)</div>
           <div class="row" style="margin-top:4px;">
-            <label class="sub">Temp. S (&deg;C):</label>
+            <label class="sub" data-i18n-html="lbl_pid_temp_s">Temp. S (&deg;C):</label>
             <input id="pidTuneTemp" type="number" min="35" max="105" value="60" class="num-in">
-            <label class="sub">Cykle C:</label>
+            <label class="sub" data-i18n="lbl_pid_cycles">Cykle C:</label>
             <input id="pidTuneCycles" type="number" min="3" max="10" value="5" class="num-in">
-            <button data-calib="1" onclick="runPidAutotune()">Uruchom M303 E-1</button>
+            <button data-calib="1" onclick="runPidAutotune()" data-i18n="btn_run_pid">Uruchom M303 E-1</button>
           </div>
           <div class="row" style="justify-content:space-between;margin-top:6px;">
-            <strong id="pidCycleText">Cykl: 0 / 5</strong>
-            <span id="pidLiveInfo" class="sub">Gotowy (limit czasu: 20 min)</span>
+            <strong id="pidCycleText" data-i18n="pid_cycle_init">Cykl: 0 / 5</strong>
+            <span id="pidLiveInfo" class="sub" data-i18n="pid_ready_hint">Gotowy (limit czasu: 20 min)</span>
           </div>
           <progress id="pidProgressBar" value="0" max="5" style="display:block;margin-top:5px;"></progress>
           <div class="canvas-wrap">
@@ -3178,10 +3236,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
         </div>
 
         <div class="eeprom-box">
-          <span class="sub">Wybór zapisu parametrów Bed PID:</span>
+          <span class="sub" data-i18n="lbl_save_pid_choice">Wybór zapisu parametrów Bed PID:</span>
           <div class="row" style="margin-top:0;">
-            <button data-calib="1" class="sec" onclick="applyPid(false)">Zastosuj w RAM (M304)</button>
-            <button data-calib="1" class="warn" onclick="applyPid(true)">Zapisz EEPROM (M304 + M500)</button>
+            <button data-calib="1" class="sec" onclick="applyPid(false)" data-i18n="btn_apply_ram_m304">Zastosuj w RAM (M304)</button>
+            <button data-calib="1" class="warn" onclick="applyPid(true)" data-i18n="btn_save_eeprom_m304">Zapisz EEPROM (M304 + M500)</button>
           </div>
         </div>
       </div>
@@ -3190,31 +3248,31 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="header-top">
         <div>
-          <div class="section-title" style="margin:0;">Maksymalna temperatura hotendu (C104 U1 T_ &mdash; Zaawansowane)</div>
-          <div class="sub">Domyślnie ukryte dla ochrony łącznika PTFE przed przegrzaniem (&gt; 260&deg;C wymaga hotendu all-metal).</div>
+          <div class="section-title" style="margin:0;" data-i18n-html="hdr_c104">Maksymalna temperatura hotendu (C104 U1 T_ &mdash; Zaawansowane)</div>
+          <div class="sub" data-i18n-html="sub_c104">Domyślnie ukryte dla ochrony łącznika PTFE przed przegrzaniem (&gt; 260&deg;C wymaga hotendu all-metal).</div>
         </div>
         <label class="chk">
           <input id="c104UnlockToggle" type="checkbox" onchange="toggleC104Panel()">
-          Pokaż zaawansowane C104 U1 T_
+          <span data-i18n="chk_show_c104">Pokaż zaawansowane C104 U1 T_</span>
         </label>
       </div>
       <div id="c104Panel" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid var(--card-border);">
-        <div class="sub" style="padding:7px 9px; border-left:3px solid #ef4444; background:#230d12; color:#fecaca; border-radius:4px; margin-bottom:8px;">
+        <div class="sub" style="padding:7px 9px; border-left:3px solid #ef4444; background:#230d12; color:#fecaca; border-radius:4px; margin-bottom:8px;" data-i18n-html="warn_c104_ptfe">
           <b>Uwaga termiczna (PTFE):</b> fabryczny łącznik PTFE na Ender 3 V2 ulega degradacji powyżej <b>260&deg;C</b> (uwolnienie toksycznych oparów i zatkanie dyszy). Ustawienie limitu &gt; 260&deg;C jest bezpieczne wyłącznie z łącznikiem <b>All-Metal / Bi-Metal</b>.
         </div>
         <div class="row">
-          <label class="sub">Limit max. hotendu (C104 T, &deg;C):</label>
+          <label class="sub" data-i18n-html="lbl_c104_limit">Limit max. hotendu (C104 T, &deg;C):</label>
           <input id="c104T" type="number" min="200" max="320" step="5" value="275" class="num-in">
           <label class="chk">
             <input id="c104ConfirmPtfe" type="checkbox">
-            Potwierdzam bezpieczną konfigurację (All-Metal jeśli &gt; 260&deg;C)
+            <span data-i18n-html="chk_confirm_ptfe">Potwierdzam bezpieczną konfigurację (All-Metal jeśli &gt; 260&deg;C)</span>
           </label>
         </div>
         <div class="eeprom-box">
-          <span class="sub">Wybór zapisu C104:</span>
+          <span class="sub" data-i18n="lbl_save_c104_choice">Wybór zapisu C104:</span>
           <div class="row" style="margin-top:0;">
-            <button data-calib="1" class="sec" onclick="applyC104(false)">Zastosuj w RAM (C104 U1 T)</button>
-            <button data-calib="1" class="warn" onclick="applyC104(true)">Zapisz EEPROM (C104 U1 T + M500)</button>
+            <button data-calib="1" class="sec" onclick="applyC104(false)" data-i18n="btn_apply_ram_c104">Zastosuj w RAM (C104 U1 T)</button>
+            <button data-calib="1" class="warn" onclick="applyC104(true)" data-i18n="btn_save_eeprom_c104">Zapisz EEPROM (C104 U1 T + M500)</button>
           </div>
         </div>
       </div>
@@ -3226,68 +3284,68 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="header-top">
         <div>
-          <div class="section-title" style="margin:0;">Bezpieczny Konfigurator Kinematyki (C100–C102) i Parkowania (C125 / G27)</div>
-          <div class="sub">Przed zmianą limitów wykonaj kopię <b>C10</b> z M503. Brak automatycznego <code>M500</code> — testuj nowe granice najpierw w RAM przy niskiej prędkości z ręką przy wyłączniku 24V.</div>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_kinematics">Bezpieczny Konfigurator Kinematyki (C100–C102) i Parkowania (C125 / G27)</div>
+          <div class="sub" data-i18n-html="sub_kinematics">Przed zmianą limitów wykonaj kopię <b>C10</b> z M503. Brak automatycznego <code>M500</code> — testuj nowe granice najpierw w RAM przy niskiej prędkości z ręką przy wyłączniku 24V.</div>
         </div>
         <div class="badges">
           <span id="kinEnvelopeBadge" class="badge ok">Stół: 230×230 | Fiz.: 248×231×250</span>
         </div>
       </div>
       <div class="row">
-        <button data-calib="1" onclick="syncM503(false)">Odczytaj z drukarki (M503)</button>
-        <button data-calib="1" class="sec" onclick="exportC10AndSwitch()">Generuj kopię C10 z M503</button>
+        <button data-calib="1" onclick="syncM503(false)" data-i18n="btn_read_printer_m503">Odczytaj z drukarki (M503)</button>
+        <button data-calib="1" class="sec" onclick="exportC10AndSwitch()" data-i18n="btn_gen_c10_m503">Generuj kopię C10 z M503</button>
         <button class="warn" onclick="execCmd('C108')">C108 (LCD)</button>
-        <button class="chip" onclick="resetDefaultEnder3V2Kin()">Wstaw fabryczne E3V2 (230 / 248)</button>
+        <button class="chip" onclick="resetDefaultEnder3V2Kin()" data-i18n="btn_default_e3v2_kin">Wstaw fabryczne E3V2 (230 / 248)</button>
       </div>
     </div>
 
     <div class="grid-2">
       <div class="card">
-        <div class="section-title">Granice fizyczne (C100, C101) i rozmiar stołu (C102)</div>
-        <div class="sub">Relacje obowiązkowe: <code>C100 Min &lt; Stół C102 ≤ C101 Max</code>. Uwaga: MRiscoC w M503 często pomija <code>Z</code> w <code>C100</code> — puste pole oznacza brak wysyłania <code>Z</code>.</div>
+        <div class="section-title" data-i18n="hdr_kin_bounds">Granice fizyczne (C100, C101) i rozmiar stołu (C102)</div>
+        <div class="sub" data-i18n-html="sub_kin_bounds">Relacje obowiązkowe: <code>C100 Min &lt; Stół C102 ≤ C101 Max</code>. Uwaga: MRiscoC w M503 często pomija <code>Z</code> w <code>C100</code> — puste pole oznacza brak wysyłania <code>Z</code>.</div>
         <div class="grid-params">
           <div class="field"><label>Min X (C100 X)</label><input id="c100X" type="number" step="0.5" value="0" oninput="updateKinPreview()"></div>
           <div class="field"><label>Min Y (C100 Y)</label><input id="c100Y" type="number" step="0.5" value="0" oninput="updateKinPreview()"></div>
-          <div class="field"><label>Min Z opcj. (C100 Z)</label><input id="c100Z" type="number" step="0.5" placeholder="puste = bez Z" oninput="updateKinPreview()"></div>
+          <div class="field"><label data-i18n="lbl_min_z_opt">Min Z opcj. (C100 Z)</label><input id="c100Z" type="number" step="0.5" data-i18n-placeholder="ph_empty_no_z" placeholder="puste = bez Z" oninput="updateKinPreview()"></div>
           <div class="field"><label>Max X (C101 X)</label><input id="c101X" type="number" step="0.5" value="248" oninput="updateKinPreview()"></div>
           <div class="field"><label>Max Y (C101 Y)</label><input id="c101Y" type="number" step="0.5" value="231" oninput="updateKinPreview()"></div>
           <div class="field"><label>Max Z Dual-Z (C101 Z)</label><input id="c101Z" type="number" step="0.5" value="250" oninput="updateKinPreview()"></div>
-          <div class="field"><label>Stół roboczy X (C102 X)</label><input id="c102X" type="number" step="0.5" value="230" oninput="updateKinPreview()"></div>
-          <div class="field"><label>Stół roboczy Y (C102 Y)</label><input id="c102Y" type="number" step="0.5" value="230" oninput="updateKinPreview()"></div>
+          <div class="field"><label data-i18n="lbl_bed_x">Stół roboczy X (C102 X)</label><input id="c102X" type="number" step="0.5" value="230" oninput="updateKinPreview()"></div>
+          <div class="field"><label data-i18n="lbl_bed_y">Stół roboczy Y (C102 Y)</label><input id="c102Y" type="number" step="0.5" value="230" oninput="updateKinPreview()"></div>
         </div>
-        <div id="kinValidationMsg" class="sub" style="margin-top:8px;">Sprawdzanie relacji kinematycznych...</div>
+        <div id="kinValidationMsg" class="sub" style="margin-top:8px;" data-i18n="kin_checking">Sprawdzanie relacji kinematycznych...</div>
         <div class="eeprom-box">
-          <span class="sub">Zastosuj C100–C102:</span>
+          <span class="sub" data-i18n="lbl_apply_kin">Zastosuj C100–C102:</span>
           <div class="row" style="margin-top:0;">
-            <button data-calib="1" class="sec" onclick="applyKinematics(false)">Tylko RAM (C100–C102)</button>
-            <button data-calib="1" class="warn" onclick="applyKinematics(true)">Zapisz EEPROM (M500)</button>
+            <button data-calib="1" class="sec" onclick="applyKinematics(false)" data-i18n="btn_ram_kin">Tylko RAM (C100–C102)</button>
+            <button data-calib="1" class="warn" onclick="applyKinematics(true)" data-i18n="btn_save_eeprom_m500">Zapisz EEPROM (M500)</button>
           </div>
         </div>
       </div>
 
       <div class="card">
-        <div class="section-title">Punkt parkowania głowicy (C125 + G27 P2)</div>
-        <div class="sub">Punkt parkowania musi mieścić się w granicach <code>C100..C101</code>. Przed <code>G27 P2</code> zawsze wymagane jest wcześniejsze bazowanie <code>G28</code> (ochrona przed błędem „Head cannot be parked”).</div>
+        <div class="section-title" data-i18n="hdr_park">Punkt parkowania głowicy (C125 + G27 P2)</div>
+        <div class="sub" data-i18n-html="sub_park">Punkt parkowania musi mieścić się w granicach <code>C100..C101</code>. Przed <code>G27 P2</code> zawsze wymagane jest wcześniejsze bazowanie <code>G28</code> (ochrona przed błędem „Head cannot be parked”).</div>
         <div class="grid-params">
           <div class="field"><label>Park X (C125 X)</label><input id="c125X" type="number" step="0.5" value="240" oninput="updateKinPreview()"></div>
           <div class="field"><label>Park Y (C125 Y)</label><input id="c125Y" type="number" step="0.5" value="221" oninput="updateKinPreview()"></div>
           <div class="field"><label>Park Z (C125 Z)</label><input id="c125Z" type="number" step="0.5" value="20" oninput="updateKinPreview()"></div>
         </div>
         <div class="row">
-          <label class="chk"><input id="parkApplyC125" type="checkbox" checked> Wyślij C125 w RAM przed testem</label>
-          <label class="chk"><input id="parkHomeFirst" type="checkbox" checked> Najpierw G28 (ochrona G27 P2)</label>
+          <label class="chk"><input id="parkApplyC125" type="checkbox" checked> <span data-i18n="chk_park_c125">Wyślij C125 w RAM przed testem</span></label>
+          <label class="chk"><input id="parkHomeFirst" type="checkbox" checked> <span data-i18n="chk_park_g28">Najpierw G28 (ochrona G27 P2)</span></label>
         </div>
         <div class="row">
-          <button data-calib="1" onclick="testParkHead()">Testuj Parkowanie (G27 P2)</button>
+          <button data-calib="1" onclick="testParkHead()" data-i18n="btn_test_park">Testuj Parkowanie (G27 P2)</button>
         </div>
         <div class="canvas-wrap">
           <canvas id="kinEnvelopeCanvas" height="205"></canvas>
         </div>
         <div class="eeprom-box">
-          <span class="sub">Zastosuj C125:</span>
+          <span class="sub" data-i18n="lbl_apply_c125">Zastosuj C125:</span>
           <div class="row" style="margin-top:0;">
-            <button data-calib="1" class="sec" onclick="applyParkSettings(false)">Tylko RAM (C125)</button>
-            <button data-calib="1" class="warn" onclick="applyParkSettings(true)">Zapisz EEPROM (M500)</button>
+            <button data-calib="1" class="sec" onclick="applyParkSettings(false)" data-i18n="btn_ram_c125">Tylko RAM (C125)</button>
+            <button data-calib="1" class="warn" onclick="applyParkSettings(true)" data-i18n="btn_save_eeprom_m500">Zapisz EEPROM (M500)</button>
           </div>
         </div>
       </div>
@@ -3299,44 +3357,44 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="header-top">
         <div>
-          <div class="section-title" style="margin:0;">Motywy kolorystyczne ekranu LCD MRiscoC (C11)</div>
-          <div class="sub">Zakresy sprzętowe ekranu DWIN: R (0..31), G (0..63), B (0..31). Zmiany można od razu wyświetlić na żywo na ekranie drukarki.</div>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_lcd_themes">Motywy kolorystyczne ekranu LCD MRiscoC (C11)</div>
+          <div class="sub" data-i18n="sub_lcd_themes">Zakresy sprzętowe ekranu DWIN: R (0..31), G (0..63), B (0..31). Zmiany można od razu wyświetlić na żywo na ekranie drukarki.</div>
         </div>
         <div class="row" style="margin-top:0;">
           <select id="lcdPresetSelect"></select>
-          <button class="sec" onclick="loadSelectedLcdPreset()">Załaduj paletę</button>
+          <button class="sec" onclick="loadSelectedLcdPreset()" data-i18n="btn_load_palette">Załaduj paletę</button>
         </div>
       </div>
 
       <div class="lcd-layout" style="margin-top:12px;">
         <div>
-          <div class="section-title">Podgląd ekranu LCD Ender 3 V2</div>
+          <div class="section-title" data-i18n="hdr_lcd_preview">Podgląd ekranu LCD Ender 3 V2</div>
           <div class="canvas-wrap" style="margin-top:0;">
             <canvas id="lcdPreviewCanvas" height="390"></canvas>
           </div>
         </div>
         <div>
-          <div class="section-title">Elementy interfejsu (C11 E2..E19)</div>
+          <div class="section-title" data-i18n="hdr_lcd_elements">Elementy interfejsu (C11 E2..E19)</div>
           <div id="lcdElementsList" class="lcd-list"></div>
         </div>
       </div>
 
       <div class="eeprom-box">
-        <span class="sub">Zastosowanie motywu C11 na drukarce:</span>
+        <span class="sub" data-i18n="lbl_apply_c11">Zastosowanie motywu C11 na drukarce:</span>
         <div class="row" style="margin-top:0;">
-          <button class="sec" onclick="saveLcdThemeConfig()">Zapisz w pluginie</button>
-          <button data-calib="1" onclick="applyLcdTheme(false)">Wyślij na żywo na LCD (RAM)</button>
-          <button data-calib="1" class="warn" onclick="applyLcdTheme(true)">Wyślij + zapisz w EEPROM (M500)</button>
-          <button class="sec" onclick="exportC11Theme()">Generuj skrypt .gco</button>
+          <button class="sec" onclick="saveLcdThemeConfig()" data-i18n="btn_save_in_plugin">Zapisz w pluginie</button>
+          <button data-calib="1" onclick="applyLcdTheme(false)" data-i18n="btn_send_lcd_live">Wyślij na żywo na LCD (RAM)</button>
+          <button data-calib="1" class="warn" onclick="applyLcdTheme(true)" data-i18n="btn_send_lcd_eeprom">Wyślij + zapisz w EEPROM (M500)</button>
+          <button class="sec" onclick="exportC11Theme()" data-i18n="btn_gen_gco">Generuj skrypt .gco</button>
         </div>
       </div>
 
       <div id="c11ExportWrap" class="subcard" style="display:none;">
         <div class="header-top">
-          <div class="section-title" style="margin:0;">Skrypt motywu C10 / C11 (.gcode / .gco)</div>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_c11_script">Skrypt motywu C10 / C11 (.gcode / .gco)</div>
           <div class="row" style="margin-top:0;">
-            <button class="sec" onclick="copyC11()">Kopiuj</button>
-            <button class="sec" onclick="downloadC11()">Pobierz theme_c11.gco</button>
+            <button class="sec" onclick="copyC11()" data-i18n="btn_copy">Kopiuj</button>
+            <button class="sec" onclick="downloadC11()" data-i18n="btn_download_c11">Pobierz theme_c11.gco</button>
           </div>
         </div>
         <textarea id="c11Box" readonly style="margin-top:8px;"></textarea>
@@ -3349,26 +3407,26 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="header-top">
         <div>
-          <div class="section-title" style="margin:0;">Pliki na karcie SD drukarki (M20 L / M23+M24 / M30 / M524)</div>
-          <div class="sub">Wyświetlane są pliki <code>.gcode</code> i <code>.gco</code> (również z podkatalogów projektów, z pominięciem plików ukrytych macOS).</div>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_sd_files">Pliki na karcie SD drukarki (M20 L / M23+M24 / M30 / M524)</div>
+          <div class="sub" data-i18n-html="sub_sd_files">Wyświetlane są pliki <code>.gcode</code> i <code>.gco</code> (również z podkatalogów projektów, z pominięciem plików ukrytych macOS).</div>
         </div>
         <div class="row" style="margin-top:0;">
-          <button id="sdRefreshBtn" onclick="refreshSdFiles(true)">Odśwież (M20 L)</button>
-          <button id="sdCancelBtn" class="danger" onclick="cancelSdPrint()">Anuluj druk (M524)</button>
+          <button id="sdRefreshBtn" onclick="refreshSdFiles(true)" data-i18n="btn_sd_refresh">Odśwież (M20 L)</button>
+          <button id="sdCancelBtn" class="danger" onclick="cancelSdPrint()" data-i18n="btn_sd_cancel">Anuluj druk (M524)</button>
         </div>
       </div>
 
       <div class="row" style="margin-top:10px;">
-        <input id="sdSearchInput" type="text" class="grow" placeholder="Filtruj po nazwie pliku lub folderu..." oninput="renderSdFilesTable()">
+        <input id="sdSearchInput" type="text" class="grow" data-i18n-placeholder="ph_sd_search" placeholder="Filtruj po nazwie pliku lub folderu..." oninput="renderSdFilesTable()">
         <select id="sdFolderSelect" onchange="renderSdFilesTable()" style="min-width:190px;">
-          <option value="__all__">Wszystkie foldery</option>
+          <option value="__all__" data-i18n="opt_all_folders">Wszystkie foldery</option>
         </select>
       </div>
 
       <div class="stat-row" id="sdStatsRow">
         <span class="stat-pill" id="sdCountPill">Pliki SD: --</span>
         <span class="stat-pill" id="sdMediaPill">Karta SD: --</span>
-        <span class="stat-pill" id="sdSpoolPill">Bufor hybrydowy: PSRAM &le; 6 MB | LittleFS &gt; 6 MB</span>
+        <span class="stat-pill" id="sdSpoolPill" data-i18n-html="pill_spool">Bufor hybrydowy: PSRAM &le; 6 MB | LittleFS &gt; 6 MB</span>
         <span class="stat-pill" id="sdBftPill">Transfer SD: sprawdzanie BFT (M28 B1)...</span>
       </div>
 
@@ -3378,15 +3436,15 @@ PANEL_HTML = r"""<!DOCTYPE html>
         <table class="sd-table">
           <thead>
             <tr>
-              <th>Plik G-code</th>
-              <th>Folder</th>
-              <th>Ścieżka 8.3 (Marlin)</th>
-              <th style="text-align:right;">Rozmiar</th>
-              <th style="text-align:right;">Akcje</th>
+              <th data-i18n="th_gcode_file">Plik G-code</th>
+              <th data-i18n="th_folder">Folder</th>
+              <th data-i18n="th_short_path">Ścieżka 8.3 (Marlin)</th>
+              <th style="text-align:right;" data-i18n="th_size">Rozmiar</th>
+              <th style="text-align:right;" data-i18n="th_actions">Akcje</th>
             </tr>
           </thead>
           <tbody id="sdTableBody">
-            <tr><td colspan="5" class="sub">Kliknij „Odśwież (M20 L)”, aby pobrać listę plików z karty SD drukarki.</td></tr>
+            <tr><td colspan="5" class="sub" data-i18n="sd_table_empty_init">Kliknij „Odśwież (M20 L)”, aby pobrać listę plików z karty SD drukarki.</td></tr>
           </tbody>
         </table>
       </div>
@@ -3397,7 +3455,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   <div id="tab-console" class="tab-panel">
     <div class="card">
       <div class="header-top" style="margin-bottom:8px;">
-        <div class="section-title" style="margin:0;">Konsola szeregowa (G / M / T / C)</div>
+        <div class="section-title" style="margin:0;" data-i18n="hdr_console">Konsola szeregowa (G / M / T / C)</div>
         <div class="row" style="margin-top:0;">
           <button class="chip" onclick="execCmd('M115')">M115</button>
           <button class="chip" onclick="execCmd('M503')">M503</button>
@@ -3406,21 +3464,21 @@ PANEL_HTML = r"""<!DOCTYPE html>
           <button class="chip" onclick="execCmd('C108')">C108</button>
           <label class="chk">
             <input id="filterTempChk" type="checkbox" checked onchange="toggleTempFilter()">
-            Ukryj cykliczne M105
+            <span data-i18n="chk_hide_m105">Ukryj cykliczne M105</span>
           </label>
           <label class="chk">
             <input id="autoScrollChk" type="checkbox" checked>
             Auto-scroll
           </label>
-          <button class="sec" onclick="clearConsoleView()">Wyczyść widok</button>
+          <button class="sec" onclick="clearConsoleView()" data-i18n="btn_clear_view">Wyczyść widok</button>
         </div>
       </div>
 
       <div id="consoleBox" class="console-box"></div>
 
       <div class="row">
-        <input id="cmdInput" type="text" class="grow" placeholder="Wpisz komendę G, M, T lub C (np. G28, M503, M420 V, C108)">
-        <button id="sendCmdBtn" onclick="sendConsoleCmd()">Wyślij (exec)</button>
+        <input id="cmdInput" type="text" class="grow" data-i18n-placeholder="ph_cmd_input" placeholder="Wpisz komendę G, M, T lub C (np. G28, M503, M420 V, C108)">
+        <button id="sendCmdBtn" onclick="sendConsoleCmd()" data-i18n="btn_send_exec">Wyślij (exec)</button>
       </div>
       <div id="cmdError" class="sub" style="color:var(--err-fg);margin-top:4px;min-height:16px;"></div>
     </div>
@@ -3428,18 +3486,18 @@ PANEL_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="header-top">
         <div>
-          <div class="section-title" style="margin:0;">Backup konfiguracji EEPROM (C10 .gco) i ręczny zapis M500</div>
-          <div class="sub">Pliki .gco zaczynające się od „C10 ” służą do łatwego przywracania nastaw z karty SD w MRiscoC.</div>
+          <div class="section-title" style="margin:0;" data-i18n="hdr_c10_backup">Backup konfiguracji EEPROM (C10 .gco) i ręczny zapis M500</div>
+          <div class="sub" data-i18n="sub_c10_backup">Pliki .gco zaczynające się od „C10 ” służą do łatwego przywracania nastaw z karty SD w MRiscoC.</div>
         </div>
         <div class="row" style="margin-top:0;">
-          <button data-calib="1" onclick="exportC10()">Generuj backup C10 z M503</button>
-          <button class="sec" onclick="copyC10()">Kopiuj do schowka</button>
-          <button class="sec" onclick="downloadC10()">Pobierz .gco</button>
-          <button data-calib="1" class="danger" onclick="confirmSaveEeprom()">Zapisz cały RAM do EEPROM (M500)</button>
+          <button data-calib="1" onclick="exportC10()" data-i18n="btn_gen_c10">Generuj backup C10 z M503</button>
+          <button class="sec" onclick="copyC10()" data-i18n="btn_copy_clip">Kopiuj do schowka</button>
+          <button class="sec" onclick="downloadC10()" data-i18n="btn_download_gco">Pobierz .gco</button>
+          <button data-calib="1" class="danger" onclick="confirmSaveEeprom()" data-i18n="btn_save_ram_eeprom">Zapisz cały RAM do EEPROM (M500)</button>
         </div>
       </div>
       <div style="margin-top:10px;">
-        <textarea id="c10Box" readonly placeholder="Kliknij „Generuj backup C10 z M503”, aby utworzyć aktualną kopię zapasową..."></textarea>
+        <textarea id="c10Box" readonly data-i18n-placeholder="ph_c10_box" placeholder="Kliknij „Generuj backup C10 z M503”, aby utworzyć aktualną kopię zapasową..."></textarea>
       </div>
     </div>
   </div>
@@ -3450,8 +3508,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
       <div class="card">
         <div class="header-top">
           <div>
-            <div class="section-title" style="margin:0;">Binarny transfer SD (BFT M28 B1) i możliwości Marlina</div>
-            <div class="sub">Wykryte automatycznie z <code>M115</code> po połączeniu USB. Tryb BFT chroni miniatury JPEG i komentarze przed obcięciem w trakcie transferu.</div>
+            <div class="section-title" style="margin:0;" data-i18n="hdr_bft">Binarny transfer SD (BFT M28 B1) i możliwości Marlina</div>
+            <div class="sub" data-i18n-html="sub_bft">Wykryte automatycznie z <code>M115</code> po połączeniu USB. Tryb BFT chroni miniatury JPEG i komentarze przed obcięciem w trakcie transferu.</div>
           </div>
           <span class="badge warn" id="slicingBftBadge">BFT: sprawdzanie...</span>
         </div>
@@ -3462,11 +3520,11 @@ PANEL_HTML = r"""<!DOCTYPE html>
         <div class="row" style="margin-top:10px;">
           <label class="row" style="margin:0;cursor:pointer;font-size:12px;">
             <input type="checkbox" id="bftEnableChk" checked onchange="toggleBridgeBft(this.checked)">
-            Używaj binarnego transferu BFT (<code>M28 B1</code>) podczas uploadu na SD (zalecane)
+            <span data-i18n-html="chk_use_bft">Używaj binarnego transferu BFT (<code>M28 B1</code>) podczas uploadu na SD (zalecane)</span>
           </label>
-          <button class="sec" onclick="postAction('refresh')">Odśwież status</button>
+          <button class="sec" onclick="postAction('refresh')" data-i18n="btn_refresh_status">Odśwież status</button>
         </div>
-        <div class="sub" style="margin-top:8px;">
+        <div class="sub" style="margin-top:8px;" data-i18n-html="hint_orca_thumb">
           Wskazówka dla OrcaSlicer &rarr; <strong>Ustawienia drukarki &rarr; Informacje podstawowe</strong>:
           ustaw <code>Miniatury G-code: 230x180</code> oraz <code>Format miniatur: JPG</code> (&lt; 20 KB), aby ekran LCD Ender 3 V2 pokazywał podgląd modelu.
         </div>
@@ -3475,52 +3533,52 @@ PANEL_HTML = r"""<!DOCTYPE html>
       <div class="card">
         <div class="header-top">
           <div>
-            <div class="section-title" style="margin:0;">SlicingPipeline (Etap 6): Nagłówki MRiscoC i Adaptive Mesh</div>
-            <div class="sub">Współdzielona konfiguracja post-procesora (<code>psGCodePostProcess</code> oraz tryb CLI <code>--postprocess</code>). Nigdy nie wywołuje <code>M500</code>.</div>
+            <div class="section-title" style="margin:0;" data-i18n="hdr_pipeline">SlicingPipeline (Etap 6): Nagłówki MRiscoC i Adaptive Mesh</div>
+            <div class="sub" data-i18n-html="sub_pipeline">Współdzielona konfiguracja post-procesora (<code>psGCodePostProcess</code> oraz tryb CLI <code>--postprocess</code>). Nigdy nie wywołuje <code>M500</code>.</div>
           </div>
-          <button class="sec" onclick="syncPipelineFromM503()">Pobierz granice C29 z M503</button>
+          <button class="sec" onclick="syncPipelineFromM503()" data-i18n="btn_fetch_c29_m503">Pobierz granice C29 z M503</button>
         </div>
         <div class="row" style="margin-top:8px;">
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="plEnabledChk" checked> Aktywuj post-procesor
+            <input type="checkbox" id="plEnabledChk" checked> <span data-i18n="chk_pl_enabled">Aktywuj post-procesor</span>
           </label>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="plThumbChk" checked> Konwertuj <code>thumbnail_JPG</code> &rarr; <code>thumbnail</code> (usuń PNG)
+            <input type="checkbox" id="plThumbChk" checked> <span data-i18n-html="chk_pl_thumb">Konwertuj <code>thumbnail_JPG</code> &rarr; <code>thumbnail</code> (usuń PNG)</span>
           </label>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="plMetaChk" checked> Wstrzyknij <code>;TIME / ;Filament / ;MINX..MAXZ</code>
+            <input type="checkbox" id="plMetaChk" checked> <span data-i18n-html="chk_pl_meta">Wstrzyknij <code>;TIME / ;Filament / ;MINX..MAXZ</code></span>
           </label>
         </div>
         <div class="row" style="margin-top:6px;">
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="plAutoDismissChk" checked> Zamknij ekran Auto Build Mesh po <code>G29 P1</code> i kontynuuj (<code>C108</code>)
+            <input type="checkbox" id="plAutoDismissChk" checked> <span data-i18n-html="chk_pl_c108">Zamknij ekran Auto Build Mesh po <code>G29 P1</code> i kontynuuj (<code>C108</code>)</span>
           </label>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="plReplaceLoadChk"> Zastąp statyczne ładowanie (<code>G29 L / M420</code>) wybranym trybem
+            <input type="checkbox" id="plReplaceLoadChk"> <span data-i18n-html="chk_pl_replace">Zastąp statyczne ładowanie (<code>G29 L / M420</code>) wybranym trybem</span>
           </label>
         </div>
         <div class="row" style="margin-top:6px;align-items:center;">
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="plAutoSaveChk"> Zapisz siatkę przed kontynuacją (<code>G29 S&lt;slot&gt;</code>)
+            <input type="checkbox" id="plAutoSaveChk"> <span data-i18n-html="chk_pl_autosave">Zapisz siatkę przed kontynuacją (<code>G29 S&lt;slot&gt;</code>)</span>
           </label>
-          <label style="font-size:11px;color:var(--muted);">Slot zapisu:</label>
+          <label style="font-size:11px;color:var(--muted);" data-i18n="lbl_save_slot">Slot zapisu:</label>
           <input id="plAutoSaveSlot" type="number" min="0" max="6" value="6" style="width:54px;">
-          <span class="sub">Uwaga: auto-zapis zużywa pamięć Flash płyty; dla <code>C29 A</code> użyj slotu pomocniczego (np. 6), aby nie nadpisać pełnej siatki ze slotu 0.</span>
+          <span class="sub" data-i18n-html="hint_pl_autosave">Uwaga: auto-zapis zużywa pamięć Flash płyty; dla <code>C29 A</code> użyj slotu pomocniczego (np. 6), aby nie nadpisać pełnej siatki ze slotu 0.</span>
         </div>
         <div class="form-grid" style="margin-top:10px;grid-template-columns:1.6fr 0.7fr 0.7fr 0.7fr 0.7fr;">
           <div class="field">
-            <label for="plMeshMode">Poziomowanie po <code>G28</code></label>
+            <label for="plMeshMode" data-i18n-html="lbl_pl_mesh_mode">Poziomowanie po <code>G28</code></label>
             <select id="plMeshMode">
-              <option value="none">Brak modyfikacji start G-code</option>
-              <option value="ubl_load">UBL Load + Tilt (G29 L&lt;slot&gt; + A + J)</option>
-              <option value="aml_c29a">MRiscoC AML 2.0 (C29 A + G29 P1 + G29 A)</option>
-              <option value="adaptive_c29">Siatka adaptacyjna pod obrys (C29 L/R/F/B + G29 P1)</option>
+              <option value="none" data-i18n="opt_mesh_none">Brak modyfikacji start G-code</option>
+              <option value="ubl_load" data-i18n="opt_mesh_ubl">UBL Load + Tilt (G29 L&lt;slot&gt; + A + J)</option>
+              <option value="aml_c29a" data-i18n="opt_mesh_aml">MRiscoC AML 2.0 (C29 A + G29 P1 + G29 A)</option>
+              <option value="adaptive_c29" data-i18n="opt_mesh_adaptive">Siatka adaptacyjna pod obrys (C29 L/R/F/B + G29 P1)</option>
             </select>
           </div>
-          <div class="field"><label for="plSlot">Slot UBL</label><input id="plSlot" type="number" min="0" max="6" value="0"></div>
-          <div class="field"><label for="plMargin">Margines mm</label><input id="plMargin" type="number" min="0" max="40" step="0.5" value="5"></div>
-          <div class="field"><label for="plGridX">Siatka X</label><input id="plGridX" type="number" min="3" max="9" value="5"></div>
-          <div class="field"><label for="plGridY">Siatka Y</label><input id="plGridY" type="number" min="3" max="9" value="5"></div>
+          <div class="field"><label for="plSlot" data-i18n="lbl_pl_slot">Slot UBL</label><input id="plSlot" type="number" min="0" max="6" value="0"></div>
+          <div class="field"><label for="plMargin" data-i18n="lbl_pl_margin">Margines mm</label><input id="plMargin" type="number" min="0" max="40" step="0.5" value="5"></div>
+          <div class="field"><label for="plGridX" data-i18n="lbl_pl_gridx">Siatka X</label><input id="plGridX" type="number" min="3" max="9" value="5"></div>
+          <div class="field"><label for="plGridY" data-i18n="lbl_pl_gridy">Siatka Y</label><input id="plGridY" type="number" min="3" max="9" value="5"></div>
         </div>
         <div class="form-grid" style="margin-top:8px;grid-template-columns:repeat(4,minmax(70px,1fr));">
           <div class="field"><label for="plMinX">C29 min L</label><input id="plMinX" type="number" step="0.5" value="26"></div>
@@ -3529,8 +3587,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
           <div class="field"><label for="plMaxY">C29 max B</label><input id="plMaxY" type="number" step="0.5" value="204"></div>
         </div>
         <div class="row" style="margin-top:10px;">
-          <button onclick="savePipelineConfig()">Zapisz konfigurację post-procesora</button>
-          <button class="sec" onclick="copyCliCmd()">Kopiuj komendę CLI post-procesora</button>
+          <button onclick="savePipelineConfig()" data-i18n="btn_save_pl">Zapisz konfigurację post-procesora</button>
+          <button class="sec" onclick="copyCliCmd()" data-i18n="btn_copy_cli">Kopiuj komendę CLI post-procesora</button>
         </div>
         <div id="plCliHint" class="sub" style="margin-top:6px;word-break:break-all;"></div>
       </div>
@@ -3538,30 +3596,30 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
     <div class="grid2" style="margin-top:12px;">
       <div class="card">
-        <div class="section-title">Inspektor, formatowanie i wysyłka pliku .gcode na kartę SD</div>
+        <div class="section-title" data-i18n="hdr_gcode_inspector">Inspektor, formatowanie i wysyłka pliku .gcode na kartę SD</div>
         <div class="row">
           <input id="gcodeFileInput" type="file" accept=".gcode,.gco" style="max-width:340px;" onchange="onGcodeFileSelected(this)">
-          <button id="gcodeInspectBtn" class="sec" onclick="runGcodePipelineAction('inspect')" disabled>Przelicz i sprawdź</button>
-          <button id="gcodeDownloadBtn" class="sec" onclick="runGcodePipelineAction('preview')" disabled>Podgląd i zapisz .gcode</button>
-          <button id="gcodeUploadBtn" class="ok" onclick="runGcodePipelineAction('upload_sd', false)" disabled>Wyślij na SD (BFT)</button>
-          <button id="gcodeUploadPrintBtn" class="warn" onclick="runGcodePipelineAction('upload_sd', true)" disabled>Wyślij i drukuj</button>
+          <button id="gcodeInspectBtn" class="sec" onclick="runGcodePipelineAction('inspect')" disabled data-i18n="btn_inspect_gcode">Przelicz i sprawdź</button>
+          <button id="gcodeDownloadBtn" class="sec" onclick="runGcodePipelineAction('preview')" disabled data-i18n="btn_preview_save_gcode">Podgląd i zapisz .gcode</button>
+          <button id="gcodeUploadBtn" class="ok" onclick="runGcodePipelineAction('upload_sd', false)" disabled data-i18n="btn_upload_sd_bft">Wyślij na SD (BFT)</button>
+          <button id="gcodeUploadPrintBtn" class="warn" onclick="runGcodePipelineAction('upload_sd', true)" disabled data-i18n="btn_upload_print">Wyślij i drukuj</button>
         </div>
         <div class="row" style="margin-top:10px;align-items:flex-start;">
           <div style="width:234px;min-height:184px;background:var(--input-bg);border:1px solid var(--card-border);border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
             <img id="gcodeThumbImg" alt="Podgląd miniatury JPEG" style="display:none;max-width:230px;max-height:180px;">
-            <span id="gcodeThumbPlaceholder" class="sub" style="padding:12px;text-align:center;">Brak podglądu JPEG 230×180</span>
+            <span id="gcodeThumbPlaceholder" class="sub" style="padding:12px;text-align:center;" data-i18n="thumb_placeholder">Brak podglądu JPEG 230×180</span>
           </div>
           <div style="flex:1;min-width:220px;">
             <div class="stat-pill" id="gcodeThumbPill" style="display:inline-block;margin-bottom:6px;">Miniatura: --</div>
-            <div id="gcodeMetaSummary" class="sub" style="line-height:1.55;">Wybierz plik <code>.gcode</code> wyeksportowany z OrcaSlicer, aby zweryfikować miniaturę JPEG (&lt; 20 KB), nagłówki MRiscoC i obrys modelu, a następnie wysłać go przez <code>M28 B1</code>.</div>
+            <div id="gcodeMetaSummary" class="sub" style="line-height:1.55;" data-i18n-html="gcode_meta_empty">Wybierz plik <code>.gcode</code> wyeksportowany z OrcaSlicer, aby zweryfikować miniaturę JPEG (&lt; 20 KB), nagłówki MRiscoC i obrys modelu, a następnie wysłać go przez <code>M28 B1</code>.</div>
             <div id="gcodeWarnBox" class="sub" style="color:var(--warn-fg);margin-top:6px;"></div>
           </div>
         </div>
       </div>
 
       <div class="card">
-        <div class="section-title">Ostatni raport automatycznego SlicingPipeline</div>
-        <div id="lastPipelineSummary" class="sub" style="line-height:1.55;">Brak zarejestrowanego przebiegu <code>psGCodePostProcess</code> w tej sesji. Po pocięciu modelu w OrcaSlicer lub uruchomieniu inspektora pojawi się tutaj pełny raport (obrys, miniatura, wstrzyknięty kod G29/C29).</div>
+        <div class="section-title" data-i18n="hdr_last_pl_report">Ostatni raport automatycznego SlicingPipeline</div>
+        <div id="lastPipelineSummary" class="sub" style="line-height:1.55;" data-i18n-html="last_pl_empty">Brak zarejestrowanego przebiegu <code>psGCodePostProcess</code> w tej sesji. Po pocięciu modelu w OrcaSlicer lub uruchomieniu inspektora pojawi się tutaj pełny raport (obrys, miniatura, wstrzyknięty kod G29/C29).</div>
         <pre id="lastPipelineDetails" style="margin-top:8px;padding:10px;background:var(--panel-alt);border:1px solid var(--card-border);border-radius:6px;font-size:11px;max-height:180px;overflow:auto;display:none;"></pre>
       </div>
     </div>
@@ -3573,36 +3631,907 @@ PANEL_HTML = r"""<!DOCTYPE html>
   <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="gcodeModalTitle">
     <div class="modal-head">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <div class="section-title" id="gcodeModalTitle" style="margin:0;">Podgląd i zapis sformatowanego pliku G-code</div>
+        <div class="section-title" id="gcodeModalTitle" style="margin:0;" data-i18n="hdr_modal_title">Podgląd i zapis sformatowanego pliku G-code</div>
         <span class="stat-pill" id="gcodeModalMetaPill">--</span>
       </div>
-      <button class="sec" onclick="closeGcodePreviewModal()">&times; Zamknij i wróć</button>
+      <button class="sec" onclick="closeGcodePreviewModal()" data-i18n-html="btn_modal_close_top">&times; Zamknij i wróć</button>
     </div>
     <div class="modal-body">
       <div class="row" style="align-items:center;flex-wrap:wrap;">
-        <label for="gcodeSavePathInput" style="font-size:12px;font-weight:600;">Ścieżka zapisu:</label>
+        <label for="gcodeSavePathInput" style="font-size:12px;font-weight:600;" data-i18n="lbl_save_path">Ścieżka zapisu:</label>
         <input id="gcodeSavePathInput" type="text" class="grow" placeholder="/Users/.../Downloads/model.gcode">
-        <button class="sec" id="gcodePickPathBtn" onclick="pickGcodeSavePath()">Wybierz ścieżkę...</button>
-        <button class="ok" id="gcodeSaveDiskBtn" onclick="saveFormattedGcodeToDisk()">Zapisz .gcode na dysk</button>
+        <button class="sec" id="gcodePickPathBtn" onclick="pickGcodeSavePath()" data-i18n="btn_pick_path">Wybierz ścieżkę...</button>
+        <button class="ok" id="gcodeSaveDiskBtn" onclick="saveFormattedGcodeToDisk()" data-i18n="btn_save_disk">Zapisz .gcode na dysk</button>
       </div>
       <div class="row" style="margin-top:0;align-items:center;">
-        <span class="sub">Szybkie foldery:</span>
-        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('downloads')">Pobrane (Downloads)</button>
-        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('desktop')">Biurko (Desktop)</button>
-        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('documents')">Dokumenty (Documents)</button>
+        <span class="sub" data-i18n="lbl_quick_dirs">Szybkie foldery:</span>
+        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('downloads')" data-i18n="btn_dir_downloads">Pobrane (Downloads)</button>
+        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('desktop')" data-i18n="btn_dir_desktop">Biurko (Desktop)</button>
+        <button class="sec" style="padding:3px 8px;font-size:11px;" onclick="setQuickSaveDir('documents')" data-i18n="btn_dir_documents">Dokumenty (Documents)</button>
       </div>
       <div id="gcodeSaveStatus" class="sub" style="min-height:16px;"></div>
-      <textarea id="gcodePreviewBox" readonly placeholder="Podgląd sformatowanego kodu G-code..."></textarea>
+      <textarea id="gcodePreviewBox" readonly data-i18n-placeholder="ph_gcode_preview" placeholder="Podgląd sformatowanego kodu G-code..."></textarea>
     </div>
     <div class="modal-foot">
-      <button class="ok" onclick="saveFormattedGcodeToDisk()">Zapisz .gcode na dysk</button>
-      <button class="sec" onclick="closeGcodePreviewModal()">Zamknij i wróć do okna pluginu</button>
+      <button class="ok" onclick="saveFormattedGcodeToDisk()" data-i18n="btn_save_disk">Zapisz .gcode na dysk</button>
+      <button class="sec" onclick="closeGcodePreviewModal()" data-i18n="btn_modal_close_foot">Zamknij i wróć do okna pluginu</button>
     </div>
   </div>
 </div>
 
 <script>
 (function () {
+  let currentLang = "pl";
+  const I18N = {
+    pl: {
+      sys_connecting: "Łączenie z mostkiem ESP32-S3...",
+      badge_connecting: "Łączenie...",
+      usb_offline_badge: "USB: Offline",
+      sd_idle_badge: "SD: Bezczynna",
+      host_lbl: "Host:",
+      btn_save_connect: "Zapisz i połącz",
+      btn_opts_open: "Opcje ▴",
+      btn_opts_closed: "Opcje ▾",
+      btn_refresh: "Odśwież",
+      btn_stop_heat: "Stop Grzania",
+      lbl_fallback_http: "Fallback HTTP:",
+      ph_fallback_host: "opcjonalnie, np. http://192.168.0.205 (puste = wyłącz)",
+      lbl_poll_interval: "Odświeżanie (s):",
+      btn_apply_opts: "Zastosuj opcje",
+      hint_custom_host: "Własny host spoza <code>ender3v2.local</code> / <code>192.168.0.205</code> wymaga też dopisania w <code>orca.request_permissions(network=[...])</code>.",
+      calib_in_progress: "Kalibracja w toku...",
+      btn_send_c108: "Wyślij C108",
+      btn_hide_banner: "Ukryj komunikat",
+      tab_main: "Sterowanie i Wykres",
+      tab_level: "Poziomowanie i Sonda",
+      tab_thermal: "Termika (MPC & PID)",
+      tab_kinematics: "Kinematyka (C100–C125)",
+      tab_lcd: "Motywy LCD (C11)",
+      tab_sd: "Karta SD",
+      tab_slicing: "Slicing i Miniatury",
+      tab_console: "Konsola i Backup C10",
+      hdr_hotend: "Dysza (Hotend)",
+      hdr_bed: "Stół (Bed)",
+      lbl_target_c: "Cel: {t} °C",
+      btn_set_hotend: "Ustaw dyszę",
+      btn_set_bed: "Ustaw stół",
+      hdr_temp_chart: "Wykres temperatury i nastawy (Setpoint)",
+      sub_temp_chart: "Dysza: pomarańczowy ciągły / przerywany cel &bull; Stół: niebieski ciągły / przerywany cel",
+      chk_auto_y: "Auto skala Y",
+      btn_clear: "Wyczyść",
+      hdr_presets: "Presety grzania filamentów",
+      btn_edit_presets: "Edytuj presety",
+      hint_ptfe_260: "Uwaga: dla fabrycznego łącznika PTFE nie przekraczaj 260°C.",
+      hdr_preset_editor: "Edytor presetów (zapis w konfiguracji pluginu OrcaSlicer)",
+      btn_add_preset: "+ Dodaj preset",
+      btn_save_presets: "Zapisz presety",
+      btn_reset_presets: "Przywróć domyślne",
+      hdr_quick_actions: "Szybkie akcje drukarki (MRiscoC)",
+      btn_motors_off: "Silniki OFF (M84)",
+      btn_fetch_m503_mesh: "Pobierz M503 + Siatkę",
+      btn_dismiss_lcd: "Zamknij LCD (C108)",
+      exec_ready_hint: "Gotowy. Transakcje /api/bridge/exec obsługują długie operacje do 600 s.",
+      hdr_lvl_sync: "Synchronizacja nastaw poziomowania MRiscoC (UBL + BLTouch)",
+      sub_lvl_sync: "Kliknij „Pobierz z M503”, aby wczytać bieżące parametry C29, M851, C851 oraz siatkę M420 V.",
+      btn_fetch_m503_m420: "Pobierz z M503 + M420 V",
+      btn_refresh_m420: "Odśwież M420 V",
+      sub_auto_build_mesh: "Konfiguracja siatki pomiarowej, budowanie UBL i wizualizacja topografii Z stołu.",
+      badge_mesh_none: "Siatka niepobrana",
+      lbl_c29_l: "Lewy L (C29 L)",
+      lbl_c29_r: "Prawy R (C29 R)",
+      lbl_c29_f: "Przód F (C29 F)",
+      lbl_c29_b: "Tył B (C29 B)",
+      lbl_c29_x: "Punkty X (C29 X)",
+      lbl_c29_y: "Punkty Y (C29 Y)",
+      lbl_c29_t: "Temp. stołu T (°C)",
+      chk_apply_c29: "Zastosuj C29 przed G29",
+      chk_heat_bed: "Nagrzej stół (M190 S[T])",
+      chk_home_first: "Najpierw G28",
+      chk_enable_m420: "Włącz M420 S1 po zakończeniu",
+      chk_dismiss_lcd: "Zamknij podgląd LCD (C108)",
+      btn_apply_c29_ram: "Zastosuj C29 w RAM",
+      btn_fetch_m420: "Pobierz M420 V",
+      btn_enable_m420: "Włącz M420 S1",
+      btn_disable_m420: "Wyłącz M420 S0",
+      hdr_mesh_table: "Tabela wysokości Z (mm) &mdash; wiersze od tyłu (B) do przodu (F)",
+      sub_mesh_table_empty: "Kliknij „Pobierz M420 V” lub zbuduj nową siatkę.",
+      lbl_printer_mem: "Pamięć drukarki (wybór użytkownika):",
+      sub_mesh_ram_slot: "Nowa siatka pozostaje najpierw tylko w RAM. Zapisz wybranym slotem (0..6):",
+      btn_save_slot: "Zapisz slot (G29 S)",
+      btn_save_slot_eeprom: "Zapisz do EEPROM (G29 S + M500)",
+      hdr_bed_tramming: "Bed Tramming (Poziomowanie narożników)",
+      badge_no_meas: "Brak pomiaru",
+      sub_bed_tramming: "Używa marginesów L/R/F/B z pola C29. <b>Pomiar 4× G30</b> wysyła wyniki do pluginu (wykres + kierunek pokręteł), a <b>C35</b> otwiera kreator bezpośrednio na LCD.",
+      chk_tram_c29: "Wyślij C29 L/R/F/B najpierw",
+      btn_tram_g30: "Pomiar 4 rogów + wizualizacja (G30)",
+      btn_tram_c35: "Kreator LCD (C35)",
+      btn_tram_g35: "Test G35",
+      corner_bl: "Tył-Lewy (BL)",
+      corner_br: "Tył-Prawy (BR)",
+      corner_fl: "Przód-Lewy (FL)",
+      corner_fr: "Przód-Prawy (FR)",
+      tram_waiting: "Czekam na pomiar",
+      tram_result_hint: "Kliknij „Pomiar 4 rogów + wizualizacja (G30)”, aby zmierzyć stół i obliczyć obrót pokręteł M4 (CW=opuść, CCW=podnieś).",
+      tram_c35_tip: "<b>Wskazówka C35 / AML:</b> na tym firmware wynik <b>C35</b> pojawia się wyłącznie na pasku statusu LCD (dla wykresu w pluginie użyj <b>4× G30</b>). Po wcześniejszym użyciu <b>AML</b> (Adaptive Mesh Leveling) sprawdź/zresetuj marginesy <code>C29</code> przed poziomowaniem.",
+      lbl_save_c29_margins: "Zapis marginesów C29:",
+      btn_ram_only: "Tylko RAM",
+      btn_save_eeprom_m500: "Zapisz EEPROM (M500)",
+      hdr_tilt_mesh: "Tilt Mesh (Pochylenie aktywnej siatki G29 J)",
+      sub_tilt_mesh: "Szybkie dopasowanie płaszczyzny zapisanej siatki przed drukiem bez pełnego sondowania 25 punktów.",
+      lbl_load_slot: "Załaduj slot (G29 L)",
+      opt_current_ram_mesh: "Aktualna siatka w RAM",
+      lbl_tilt_mode: "Tryb Tilt (G29 J)",
+      opt_tilt_j: "G29 J (3 punkty &mdash; standard)",
+      opt_tilt_j2: "G29 J2 (siatka 2x2 = 4 pkt)",
+      opt_tilt_j3: "G29 J3 (siatka 3x3 = 9 pkt)",
+      chk_tilt_m420: "Włącz M420 S1 po Tilt",
+      btn_run_tilt: "Wykonaj Tilt Mesh (G29 J)",
+      hdr_tilt_delta: "Zmiana płaszczyzny po Tilt (Δ Z mm)",
+      sub_tilt_ram_save: "Tilt działa w RAM; zapisz zmodyfikowaną siatkę opcjonalnie:",
+      btn_save_tilt_eeprom: "Zapisz wynik do slotu EEPROM (G29 S + M500)",
+      sub_probe_test: "Badanie powtarzalności sondy BLTouch oraz regulacja Z-offsetu i prędkości ProUI.",
+      badge_no_m48: "Brak pomiaru M48",
+      hdr_m48_params: "Parametry testu M48",
+      lbl_m48_p: "Próbki P (3..20)",
+      lbl_m48_v: "Szczegóły logów (V)",
+      title_m48_v: "Poziom szczegółowości odpowiedzi M48 wysyłanej po USB",
+      opt_m48_v4: "4 &mdash; Próbki + szczegóły (zalecane)",
+      opt_m48_v2: "2 &mdash; Próbki + średnia",
+      opt_m48_v1: "1 &mdash; Podstawowy",
+      opt_m48_v0: "0 &mdash; Tylko statystyka końcowa",
+      lbl_m48_x: "X (opcjonalnie)",
+      lbl_m48_y: "Y (opcjonalnie)",
+      ph_center: "środek",
+      title_m48_l: "Liczba losowych odjazdów XY między pomiarami w celu wykrycia luzów pasków/wózków",
+      lbl_m48_l: "Ruchy XY pomiędzy (L: 0..10)",
+      title_m48_e: "Chowa i wysuwa pin BLTouch między każdym pomiarem (koliduje z M401 S1 HS Mode)",
+      chk_m48_e: "Schowaj/wysuń pin pomiędzy (E)",
+      title_m48_hs: "Wyłącza M401 S0 przed testem M48 E i przywraca M401 S1 po jego zakończeniu",
+      chk_m48_hs: "Wyłącz tymczasowo HS (M401 S0) dla E",
+      chk_restore_m420: "Przywróć M420 S1 po M48",
+      btn_run_m48: "Uruchom Probe Test (M48)",
+      hint_m48_params: "<b>V</b> = ilość danych na wyjściu (V4 potrzebne do wykresu na żywo). <b>L</b> = losowe odjazdy XY między próbami (test luzów mechanicznych, 0 = w miejscu). <b>E</b> = chowanie igły po każdej próbce (wymaga wyłączonego trybu HS na czas testu).",
+      hdr_probe_offsets: "Offset i parametry BLTouch (M851 + C851)",
+      lbl_c851_s: "Prędkość Z (C851 S)",
+      lbl_apply_offsets: "Zastosuj offsety:",
+      probe_count_init: "Wykonane pomiary: 0 / 0",
+      probe_wait_init: "Oczekiwanie na uruchomienie M48",
+      sub_mpc: "Model Predictive Control dla głowicy drukującej (E0).",
+      btn_read_m503: "Odczytaj M503",
+      lbl_mpc_p: "P (Moc grzałki W)",
+      lbl_mpc_c: "C (Pojemność J/K)",
+      lbl_mpc_r: "R (Czujnik)",
+      lbl_mpc_a: "A (Otoczenie)",
+      lbl_mpc_f: "F (Wentylator)",
+      lbl_mpc_h: "H (Filament)",
+      lbl_target_temp_s: "Temp. docelowa S (&deg;C):",
+      btn_run_mpc: "Uruchom M306 T",
+      mpc_ready_hint: "Gotowy do autotune MPC (M306 T). Limit czasu: 20 min. PTFE max 260&deg;C.",
+      lbl_save_mpc_choice: "Wybór zapisu parametrów MPC:",
+      btn_apply_ram_m306: "Zastosuj w RAM (M306)",
+      btn_save_eeprom_m306: "Zapisz EEPROM (M306 + M500)",
+      hdr_bed_pid: "Bed PID Settings &mdash; Stół (M304 / M303)",
+      sub_bed_pid: "Strojenie regulatora PID grzałki stołu (E-1).",
+      lbl_pid_temp_s: "Temp. S (&deg;C):",
+      lbl_pid_cycles: "Cykle C:",
+      btn_run_pid: "Uruchom M303 E-1",
+      pid_cycle_init: "Cykl: 0 / 5",
+      pid_ready_hint: "Gotowy (limit czasu: 20 min)",
+      lbl_save_pid_choice: "Wybór zapisu parametrów Bed PID:",
+      btn_apply_ram_m304: "Zastosuj w RAM (M304)",
+      btn_save_eeprom_m304: "Zapisz EEPROM (M304 + M500)",
+      hdr_c104: "Maksymalna temperatura hotendu (C104 U1 T_ &mdash; Zaawansowane)",
+      sub_c104: "Domyślnie ukryte dla ochrony łącznika PTFE przed przegrzaniem (&gt; 260&deg;C wymaga hotendu all-metal).",
+      chk_show_c104: "Pokaż zaawansowane C104 U1 T_",
+      warn_c104_ptfe: "<b>Uwaga termiczna (PTFE):</b> fabryczny łącznik PTFE na Ender 3 V2 ulega degradacji powyżej <b>260&deg;C</b> (uwolnienie toksycznych oparów i zatkanie dyszy). Ustawienie limitu &gt; 260&deg;C jest bezpieczne wyłącznie z łącznikiem <b>All-Metal / Bi-Metal</b>.",
+      lbl_c104_limit: "Limit max. hotendu (C104 T, &deg;C):",
+      chk_confirm_ptfe: "Potwierdzam bezpieczną konfigurację (All-Metal jeśli &gt; 260&deg;C)",
+      lbl_save_c104_choice: "Wybór zapisu C104:",
+      btn_apply_ram_c104: "Zastosuj w RAM (C104 U1 T)",
+      btn_save_eeprom_c104: "Zapisz EEPROM (C104 U1 T + M500)",
+      hdr_kinematics: "Bezpieczny Konfigurator Kinematyki (C100–C102) i Parkowania (C125 / G27)",
+      sub_kinematics: "Przed zmianą limitów wykonaj kopię <b>C10</b> z M503. Brak automatycznego <code>M500</code> — testuj nowe granice najpierw w RAM przy niskiej prędkości z ręką przy wyłączniku 24V.",
+      btn_read_printer_m503: "Odczytaj z drukarki (M503)",
+      btn_gen_c10_m503: "Generuj kopię C10 z M503",
+      btn_default_e3v2_kin: "Wstaw fabryczne E3V2 (230 / 248)",
+      hdr_kin_bounds: "Granice fizyczne (C100, C101) i rozmiar stołu (C102)",
+      sub_kin_bounds: "Relacje obowiązkowe: <code>C100 Min &lt; Stół C102 ≤ C101 Max</code>. Uwaga: MRiscoC w M503 często pomija <code>Z</code> w <code>C100</code> — puste pole oznacza brak wysyłania <code>Z</code>.",
+      lbl_min_z_opt: "Min Z opcj. (C100 Z)",
+      ph_empty_no_z: "puste = bez Z",
+      lbl_bed_x: "Stół roboczy X (C102 X)",
+      lbl_bed_y: "Stół roboczy Y (C102 Y)",
+      kin_checking: "Sprawdzanie relacji kinematycznych...",
+      lbl_apply_kin: "Zastosuj C100–C102:",
+      btn_ram_kin: "Tylko RAM (C100–C102)",
+      hdr_park: "Punkt parkowania głowicy (C125 + G27 P2)",
+      sub_park: "Punkt parkowania musi mieścić się w granicach <code>C100..C101</code>. Przed <code>G27 P2</code> zawsze wymagane jest wcześniejsze bazowanie <code>G28</code> (ochrona przed błędem „Head cannot be parked”).",
+      chk_park_c125: "Wyślij C125 w RAM przed testem",
+      chk_park_g28: "Najpierw G28 (ochrona G27 P2)",
+      btn_test_park: "Testuj Parkowanie (G27 P2)",
+      lbl_apply_c125: "Zastosuj C125:",
+      btn_ram_c125: "Tylko RAM (C125)",
+      hdr_lcd_themes: "Motywy kolorystyczne ekranu LCD MRiscoC (C11)",
+      sub_lcd_themes: "Zakresy sprzętowe ekranu DWIN: R (0..31), G (0..63), B (0..31). Zmiany można od razu wyświetlić na żywo na ekranie drukarki.",
+      btn_load_palette: "Załaduj paletę",
+      hdr_lcd_preview: "Podgląd ekranu LCD Ender 3 V2",
+      hdr_lcd_elements: "Elementy interfejsu (C11 E2..E19)",
+      lbl_apply_c11: "Zastosowanie motywu C11 na drukarce:",
+      btn_save_in_plugin: "Zapisz w pluginie",
+      btn_send_lcd_live: "Wyślij na żywo na LCD (RAM)",
+      btn_send_lcd_eeprom: "Wyślij + zapisz w EEPROM (M500)",
+      btn_gen_gco: "Generuj skrypt .gco",
+      hdr_c11_script: "Skrypt motywu C10 / C11 (.gcode / .gco)",
+      btn_copy: "Kopiuj",
+      btn_download_c11: "Pobierz theme_c11.gco",
+      hdr_sd_files: "Pliki na karcie SD drukarki (M20 L / M23+M24 / M30 / M524)",
+      sub_sd_files: "Wyświetlane są pliki <code>.gcode</code> i <code>.gco</code> (również z podkatalogów projektów, z pominięciem plików ukrytych macOS).",
+      btn_sd_refresh: "Odśwież (M20 L)",
+      btn_sd_cancel: "Anuluj druk (M524)",
+      ph_sd_search: "Filtruj po nazwie pliku lub folderu...",
+      opt_all_folders: "Wszystkie foldery",
+      pill_spool: "Bufor hybrydowy: PSRAM &le; 6 MB | LittleFS &gt; 6 MB",
+      th_gcode_file: "Plik G-code",
+      th_folder: "Folder",
+      th_short_path: "Ścieżka 8.3 (Marlin)",
+      th_size: "Rozmiar",
+      th_actions: "Akcje",
+      sd_table_empty_init: "Kliknij „Odśwież (M20 L)”, aby pobrać listę plików z karty SD drukarki.",
+      hdr_console: "Konsola szeregowa (G / M / T / C)",
+      chk_hide_m105: "Ukryj cykliczne M105",
+      btn_clear_view: "Wyczyść widok",
+      ph_cmd_input: "Wpisz komendę G, M, T lub C (np. G28, M503, M420 V, C108)",
+      btn_send_exec: "Wyślij (exec)",
+      hdr_c10_backup: "Backup konfiguracji EEPROM (C10 .gco) i ręczny zapis M500",
+      sub_c10_backup: "Pliki .gco zaczynające się od „C10 ” służą do łatwego przywracania nastaw z karty SD w MRiscoC.",
+      btn_gen_c10: "Generuj backup C10 z M503",
+      btn_copy_clip: "Kopiuj do schowka",
+      btn_download_gco: "Pobierz .gco",
+      btn_save_ram_eeprom: "Zapisz cały RAM do EEPROM (M500)",
+      ph_c10_box: "Kliknij „Generuj backup C10 z M503”, aby utworzyć aktualną kopię zapasową...",
+      hdr_bft: "Binarny transfer SD (BFT M28 B1) i możliwości Marlina",
+      sub_bft: "Wykryte automatycznie z <code>M115</code> po połączeniu USB. Tryb BFT chroni miniatury JPEG i komentarze przed obcięciem w trakcie transferu.",
+      chk_use_bft: "Używaj binarnego transferu BFT (<code>M28 B1</code>) podczas uploadu na SD (zalecane)",
+      btn_refresh_status: "Odśwież status",
+      hint_orca_thumb: "Wskazówka dla OrcaSlicer &rarr; <strong>Ustawienia drukarki &rarr; Informacje podstawowe</strong>: ustaw <code>Miniatury G-code: 230x180</code> oraz <code>Format miniatur: JPG</code> (&lt; 20 KB), aby ekran LCD Ender 3 V2 pokazywał podgląd modelu.",
+      hdr_pipeline: "SlicingPipeline (Etap 6): Nagłówki MRiscoC i Adaptive Mesh",
+      sub_pipeline: "Współdzielona konfiguracja post-procesora (<code>psGCodePostProcess</code> oraz tryb CLI <code>--postprocess</code>). Nigdy nie wywołuje <code>M500</code>.",
+      btn_fetch_c29_m503: "Pobierz granice C29 z M503",
+      chk_pl_enabled: "Aktywuj post-procesor",
+      chk_pl_thumb: "Konwertuj <code>thumbnail_JPG</code> &rarr; <code>thumbnail</code> (usuń PNG)",
+      chk_pl_meta: "Wstrzyknij <code>;TIME / ;Filament / ;MINX..MAXZ</code>",
+      chk_pl_c108: "Zamknij ekran Auto Build Mesh po <code>G29 P1</code> i kontynuuj (<code>C108</code>)",
+      chk_pl_replace: "Zastąp statyczne ładowanie (<code>G29 L / M420</code>) wybranym trybem",
+      chk_pl_autosave: "Zapisz siatkę przed kontynuacją (<code>G29 S&lt;slot&gt;</code>)",
+      lbl_save_slot: "Slot zapisu:",
+      hint_pl_autosave: "Uwaga: auto-zapis zużywa pamięć Flash płyty; dla <code>C29 A</code> użyj slotu pomocniczego (np. 6), aby nie nadpisać pełnej siatki ze slotu 0.",
+      lbl_pl_mesh_mode: "Poziomowanie po <code>G28</code>",
+      opt_mesh_none: "Brak modyfikacji start G-code",
+      opt_mesh_ubl: "UBL Load + Tilt (G29 L<slot> + A + J)",
+      opt_mesh_aml: "MRiscoC AML 2.0 (C29 A + G29 P1 + G29 A)",
+      opt_mesh_adaptive: "Siatka adaptacyjna pod obrys (C29 L/R/F/B + G29 P1)",
+      lbl_pl_slot: "Slot UBL",
+      lbl_pl_margin: "Margines mm",
+      lbl_pl_gridx: "Siatka X",
+      lbl_pl_gridy: "Siatka Y",
+      btn_save_pl: "Zapisz konfigurację post-procesora",
+      btn_copy_cli: "Kopiuj komendę CLI post-procesora",
+      hdr_gcode_inspector: "Inspektor, formatowanie i wysyłka pliku .gcode na kartę SD",
+      btn_inspect_gcode: "Przelicz i sprawdź",
+      btn_preview_save_gcode: "Podgląd i zapisz .gcode",
+      btn_upload_sd_bft: "Wyślij na SD (BFT)",
+      btn_upload_print: "Wyślij i drukuj",
+      thumb_placeholder: "Brak podglądu JPEG 230×180",
+      gcode_meta_empty: "Wybierz plik <code>.gcode</code> wyeksportowany z OrcaSlicer, aby zweryfikować miniaturę JPEG (&lt; 20 KB), nagłówki MRiscoC i obrys modelu, a następnie wysłać go przez <code>M28 B1</code>.",
+      hdr_last_pl_report: "Ostatni raport automatycznego SlicingPipeline",
+      last_pl_empty: "Brak zarejestrowanego przebiegu <code>psGCodePostProcess</code> w tej sesji. Po pocięciu modelu w OrcaSlicer lub uruchomieniu inspektora pojawi się tutaj pełny raport (obrys, miniatura, wstrzyknięty kod G29/C29).",
+      hdr_modal_title: "Podgląd i zapis sformatowanego pliku G-code",
+      btn_modal_close_top: "&times; Zamknij i wróć",
+      lbl_save_path: "Ścieżka zapisu:",
+      btn_pick_path: "Wybierz ścieżkę...",
+      btn_save_disk: "Zapisz .gcode na dysk",
+      lbl_quick_dirs: "Szybkie foldery:",
+      btn_dir_downloads: "Pobrane (Downloads)",
+      btn_dir_desktop: "Biurko (Desktop)",
+      btn_dir_documents: "Dokumenty (Documents)",
+      ph_gcode_preview: "Podgląd sformatowanego kodu G-code...",
+      btn_modal_close_foot: "Zamknij i wróć do okna pluginu",
+      // Dynamic JS strings
+      js_mpc_empty: "Uruchom M306 T, aby zobaczyć krzywą grzania/chłodzenia i moc PWM.",
+      js_pid_empty: "Uruchom M303 E-1, aby zobaczyć przebieg oscylacji stołu i moc B@.",
+      js_mpc_empty_short: "Uruchom M306 T...",
+      js_pid_empty_short: "Uruchom M303 E-1...",
+      js_preset_ptfe_warn: "Uwaga: preset przekracza 260°C (niebezpieczne dla łącznika PTFE).",
+      js_btn_del: "Usuń",
+      js_btn_print: "Drukuj",
+      js_temp_collecting: "Zbieranie próbek temperatury z ESP32-S3...",
+      js_tooltip_temps: "{ts} | Dysza: {ha}/{ht}°C | Stół: {ba}/{bt}°C",
+      js_back_lbl: "Tył",
+      js_front_lbl: "Przód",
+      js_mesh_range: "Rozstęp",
+      js_mesh_mean: "Średnia",
+      js_probe_no_samples: "Brak pojedynczych próbek (użyj V=4). Średnia: {mean} | Sigma: {sigma}",
+      js_probe_empty: "Uruchom M48, aby zobaczyć rozkład próbek sondy BLTouch.",
+      js_lcd_bed: "Stół:",
+      js_kin_missing: "Uzupełnij wszystkie wymagane pola liczbowe kinematyki i parkowania.",
+      js_kin_bad_z: "Nieprawidłowa wartość C100 Min Z.",
+      js_kin_err_x: "Błąd relacji X: wymagane C100 Min X < Stół C102 X ≤ C101 Max X.",
+      js_kin_err_y: "Błąd relacji Y: wymagane C100 Min Y < Stół C102 Y ≤ C101 Max Y.",
+      js_kin_err_z: "Błąd relacji Z: wymagane C100 Min Z < C101 Max Z.",
+      js_kin_no_data: "Brak poprawnych danych do podglądu geometrii.",
+      js_kin_bed_lbl: "Stół {x}×{y}",
+      js_kin_valid: "Relacje poprawne: C100 ({x0},{y0}{z0}) | Stół {bx}×{by} | Max {mx}×{my}×{mz}",
+      js_kin_badge_ok: "Stół: {bx}×{by} | Fiz.: {mx}×{my}×{mz}",
+      js_kin_badge_err: "Niepoprawna geometria",
+      js_cmp_param: "Parametr",
+      js_cmp_before: "Przed (M503)",
+      js_cmp_after: "Po (Autotune)",
+      js_cmp_delta: "Zmiana Δ",
+      js_bridge_offline: "ESP32 Offline",
+      js_usb_unknown: "USB: Nieznany",
+      js_target_host: "Docelowy host: {host}",
+      js_no_bridge_conn: "Brak połączenia z mostkiem: {err}",
+      js_bridge_online: "Mostek Online",
+      js_usb_connected: "USB: Ender 3 V2 Połączona",
+      js_usb_offline: "USB: Drukarka Offline (włącz 24V)",
+      js_sd_writing: "SD: Zapis {pct}%{src}",
+      js_sd_busy: "SD: Zajęta",
+      js_sd_ready: "SD: Gotowa",
+      js_last_bridge_err: "Ostatni błąd mostka: {err}",
+      js_poll_range_err: "Interwał odświeżania musi mieścić się w zakresie 1..10 s.",
+      js_saving_host: "Zapisywanie hosta i test połączenia...",
+      js_temp_ptfe_err: "Uwaga: temperatura > 260°C jest niebezpieczna dla łącznika PTFE!",
+      js_cmd_empty: "Wpisz komendę G, M, T lub C.",
+      js_cmd_invalid: "Niepoprawny format. Użyj prefiksu G, M, T lub C z numerem.",
+      js_confirm_mpc_ptfe: "Uwaga: temperatura {temp}°C przekracza limit PTFE (260°C). Kontynuować?",
+      js_pid_heating: "Trwa nagrzewanie stołu...",
+      js_confirm_c104_ptfe: "UWAGA PTFE: Ustawienie limitu hotendu C104 T{temp}°C (> 260°C) wymaga łącznika All-Metal. Kontynuować?",
+      js_confirm_c104_eeprom: "Zapisać nowy limit C104 T{temp}°C na stałe w EEPROM (M500)?",
+      js_kin_defaults_inserted: "Wstawiono bazowe wymiary MRiscoC Ender 3 V2 (jeszcze nie wysłano na drukarkę).",
+      js_confirm_kin_eeprom: "Zapisać limity kinematyczne C100–C102 trwale do EEPROM (M500)? Upewnij się, że masz najpierw kopię C10.",
+      js_confirm_park_eeprom: "Zapisać punkt parkowania C125 trwale do EEPROM (M500)?",
+      js_lcd_palette_loaded: "Załadowano podgląd palety: {name}",
+      js_confirm_m500: "Czy na pewno zapisać wszystkie bieżące nastawy RAM na stałe do pamięci EEPROM drukarki (M500)?",
+      js_sd_root: "/ (Katalog główny)",
+      js_sd_files_count: "Pliki SD: {n}",
+      js_sd_media_refresh: "Karta SD: Odświeżanie...",
+      js_sd_media_ready: "Karta SD: Gotowa",
+      js_sd_media_err: "Karta SD: Brak / Błąd",
+      js_sd_truncated: "Lista została przycięta do 256 plików (.gcode/.gco).",
+      js_sd_empty_media: "Brak plików .gcode / .gco na karcie SD.",
+      js_sd_no_media: "Włóż kartę microSD do drukarki i kliknij Odśwież (M20 L).",
+      js_sd_no_match: "Brak plików pasujących do filtra.",
+      js_confirm_sd_print: "Uruchomić wydruk z karty SD?\n\nPlik: {longPath}\nŚcieżka 8.3 (M23/M24): {shortPath}",
+      js_confirm_sd_delete: "Czy na pewno TRWALE usunąć plik z karty SD drukarki (M30)?\n\nPlik: {longPath}\nŚcieżka 8.3: {shortPath}",
+      js_confirm_sd_cancel: "Anulować bieżący wydruk z karty SD zalecaną przez MRiscoC komendą M524?",
+      js_bft_offline: "Drukarka Offline",
+      js_bft_sd_offline: "Transfer SD: Drukarka Offline",
+      js_bft_wait_m115: "BFT: Oczekiwanie na M115",
+      js_bft_sd_checking: "Transfer SD: Sprawdzanie M115...",
+      js_bft_ascii_no_fw: "ASCII M28 (brak BFT w FW)",
+      js_bft_on: "BFT M28 B1 Aktywny",
+      js_bft_off: "BFT: Wyłączony (ASCII M28)",
+      js_c29_copied: "Skopiowano granice sondy C29 z M503 — kliknij „Zapisz konfigurację post-procesora”.",
+      js_m503_fetching: "Brak wczytanych parametrów M503 — odpytuję drukarkę...",
+      js_gcode_pick_first: "Najpierw wybierz plik .gcode.",
+      js_gcode_selected: "Wybrano plik: {name} ({size}) — wczytywanie i analiza...",
+      js_confirm_upload_print: "Wysłać sformatowany plik G-code na kartę SD i NATYCHMIAST rozpocząć wydruk?",
+      js_gcode_read_err: "Błąd odczytu pliku G-code: {err}",
+      js_thumb_pill: "Miniatura: JPG {w}x{h} ({kb} KB / {b64} B Base64){lim}",
+      js_thumb_ok: " [OK <= 25000 B Base64]",
+      js_thumb_too_big: " [ZA DUŻA > 25000 B Base64!]",
+      js_thumb_png: "Miniatura: wykryto PNG (niekompatybilna z LCD!)",
+      js_thumb_none: "Miniatura: brak JPEG",
+      js_gcode_meta_tpl: "Plik: <strong>{name}</strong> ({orig} &rarr; {fin})<br>Czas: <strong>{t}</strong> | Filament: <strong>{fil} m</strong> | Warstwa: <strong>{lh} mm</strong><br>Obrys modelu: X [{minx}..{maxx}] Y [{miny}..{maxy}] Z [{minz}..{maxz}] mm<br>Start G-code (mesh): <strong>{act}</strong>",
+      js_pl_injected: "Wstrzyknięte linie po G28:",
+      js_pl_warnings: "Ostrzeżenia:",
+      js_modal_trunc: "Podgląd skrócony (początek i koniec) dla wydajności — zapis na dysk obejmuje 100% pliku.",
+      js_modal_ready: "Gotowy do zapisu na dysk. Wybierz ścieżkę lub kliknij „Zapisz .gcode na dysk”.",
+      js_pick_opening: "Otwieranie okna wyboru ścieżki macOS...",
+      js_enter_save_path: "Podaj docelową ścieżkę zapisu pliku .gcode.",
+      js_no_fmt_buf: "Brak bufora sformatowanego pliku — kliknij najpierw „Podgląd i zapisz .gcode”.",
+      js_tram_err: "Błąd",
+      js_tram_err_pref: "Błąd: {err}",
+      js_tram_range: "Rozstęp: {rng} mm",
+      js_tram_g30_done: "Średnia Z: {mean} mm | Zakres: {rng} mm. Wyreguluj pokrętła zgodnie ze schematem i powtórz pomiar.",
+      js_tram_c35_msg: "Sprawdź ekran LCD drukarki i naciśnij C108.",
+      js_tram_no_g35: "G35 nie jest aktywne w tym firmware — użyj „Pomiar 4 rogów + wizualizacja (G30)” lub LCD (C35).",
+      js_tram_g35_done: "G35 zakończone.",
+      js_tilt_summary: " | Średnia: {bm} → {am} mm | Rozstęp: {br} → {ar} mm",
+      js_probe_last: "Ostatnia próbka #{idx}: {z} mm (śr. {mean})",
+      js_probe_done_cmd: "M48 zakończony",
+      js_probe_done_lbl: "Zakończono",
+      js_probe_stat_samples: "Próbki",
+      js_probe_stat_mean: "Średnia",
+      js_probe_stat_range: "Rozstęp",
+      js_mpc_done: "Kalibracja MPC zakończona",
+      js_mpc_no_samples: "Brak próbek temperatury z przebiegu M306 T.",
+      js_pid_bed_live: "Stół: {t} / {tgt}°C | B@: {pwm}%",
+      js_pid_done_ok: "Autotune Bed PID zakończony",
+      js_pid_done_fail: "Zakończono bez odczytu Kp/Ki/Kd",
+      js_pid_no_samples: "Brak próbek temperatury z przebiegu M303.",
+      js_path_picked: "Wybrano ścieżkę: {path} — kliknij „Zapisz .gcode na dysk”.",
+      js_path_cancelled: "Anulowano wybór okna — wpisz ścieżkę ręcznie lub wybierz szybki folder.",
+      js_path_err: "Nie udało się otworzyć okna dialogowego.",
+      js_saved_disk: "Zapisano fizycznie na dysk: {path} ({size})",
+      js_save_err: "Błąd zapisu: {err}",
+      js_unknown_err: "nieznany błąd",
+      js_exec_err: "Błąd {cmd}: {err}",
+      js_exec_fail: "niepowodzenie",
+      js_exec_log_err: "Błąd wykonania",
+    },
+    en: {
+      sys_connecting: "Connecting to ESP32-S3 bridge...",
+      badge_connecting: "Connecting...",
+      usb_offline_badge: "USB: Offline",
+      sd_idle_badge: "SD: Idle",
+      host_lbl: "Host:",
+      btn_save_connect: "Save & Connect",
+      btn_opts_open: "Options ▴",
+      btn_opts_closed: "Options ▾",
+      btn_refresh: "Refresh",
+      btn_stop_heat: "Stop Heating",
+      lbl_fallback_http: "Fallback HTTP:",
+      ph_fallback_host: "optional, e.g. http://192.168.0.205 (empty = disable)",
+      lbl_poll_interval: "Poll interval (s):",
+      btn_apply_opts: "Apply options",
+      hint_custom_host: "A custom host outside <code>ender3v2.local</code> / <code>192.168.0.205</code> must also be added to <code>orca.request_permissions(network=[...])</code>.",
+      calib_in_progress: "Calibration in progress...",
+      btn_send_c108: "Send C108",
+      btn_hide_banner: "Dismiss message",
+      tab_main: "Control & Chart",
+      tab_level: "Leveling & Probe",
+      tab_thermal: "Thermal (MPC & PID)",
+      tab_kinematics: "Kinematics (C100–C125)",
+      tab_lcd: "LCD Themes (C11)",
+      tab_sd: "SD Card",
+      tab_slicing: "Slicing & Thumbnails",
+      tab_console: "Console & C10 Backup",
+      hdr_hotend: "Hotend",
+      hdr_bed: "Bed",
+      lbl_target_c: "Target: {t} °C",
+      btn_set_hotend: "Set hotend",
+      btn_set_bed: "Set bed",
+      hdr_temp_chart: "Temperature & Setpoint Chart",
+      sub_temp_chart: "Hotend: solid orange / dashed target &bull; Bed: solid blue / dashed target",
+      chk_auto_y: "Auto Y-scale",
+      btn_clear: "Clear",
+      hdr_presets: "Filament Heating Presets",
+      btn_edit_presets: "Edit presets",
+      hint_ptfe_260: "Warning: for stock PTFE heatbreak, do not exceed 260°C.",
+      hdr_preset_editor: "Preset editor (saved in OrcaSlicer plugin config)",
+      btn_add_preset: "+ Add preset",
+      btn_save_presets: "Save presets",
+      btn_reset_presets: "Restore defaults",
+      hdr_quick_actions: "Printer Quick Actions (MRiscoC)",
+      btn_motors_off: "Motors OFF (M84)",
+      btn_fetch_m503_mesh: "Fetch M503 + Mesh",
+      btn_dismiss_lcd: "Dismiss LCD (C108)",
+      exec_ready_hint: "Ready. /api/bridge/exec transactions support long operations up to 600 s.",
+      hdr_lvl_sync: "MRiscoC Leveling Settings Sync (UBL + BLTouch)",
+      sub_lvl_sync: "Click \"Fetch from M503\" to load current C29, M851, C851 parameters and M420 V mesh.",
+      btn_fetch_m503_m420: "Fetch M503 + M420 V",
+      btn_refresh_m420: "Refresh M420 V",
+      sub_auto_build_mesh: "Probe grid configuration, UBL mesh building, and bed Z-topography visualization.",
+      badge_mesh_none: "Mesh not loaded",
+      lbl_c29_l: "Left L (C29 L)",
+      lbl_c29_r: "Right R (C29 R)",
+      lbl_c29_f: "Front F (C29 F)",
+      lbl_c29_b: "Back B (C29 B)",
+      lbl_c29_x: "Points X (C29 X)",
+      lbl_c29_y: "Points Y (C29 Y)",
+      lbl_c29_t: "Bed temp T (°C)",
+      chk_apply_c29: "Apply C29 before G29",
+      chk_heat_bed: "Heat bed (M190 S[T])",
+      chk_home_first: "Home first (G28)",
+      chk_enable_m420: "Enable M420 S1 after finish",
+      chk_dismiss_lcd: "Dismiss LCD preview (C108)",
+      btn_apply_c29_ram: "Apply C29 to RAM",
+      btn_fetch_m420: "Fetch M420 V",
+      btn_enable_m420: "Enable M420 S1",
+      btn_disable_m420: "Disable M420 S0",
+      hdr_mesh_table: "Z Height Table (mm) &mdash; rows from Back (B) to Front (F)",
+      sub_mesh_table_empty: "Click \"Fetch M420 V\" or build a new mesh.",
+      lbl_printer_mem: "Printer memory (user choice):",
+      sub_mesh_ram_slot: "New mesh stays in RAM first. Save to selected slot (0..6):",
+      btn_save_slot: "Save slot (G29 S)",
+      btn_save_slot_eeprom: "Save to EEPROM (G29 S + M500)",
+      hdr_bed_tramming: "Bed Tramming (Corner Leveling)",
+      badge_no_meas: "No measurement",
+      sub_bed_tramming: "Uses L/R/F/B margins from C29. <b>4× G30</b> sends results to the plugin (chart + knob turns), while <b>C35</b> opens the wizard directly on the LCD.",
+      chk_tram_c29: "Send C29 L/R/F/B first",
+      btn_tram_g30: "Measure 4 corners + visual (G30)",
+      btn_tram_c35: "LCD Wizard (C35)",
+      btn_tram_g35: "Test G35",
+      corner_bl: "Back-Left (BL)",
+      corner_br: "Back-Right (BR)",
+      corner_fl: "Front-Left (FL)",
+      corner_fr: "Front-Right (FR)",
+      tram_waiting: "Waiting for measurement",
+      tram_result_hint: "Click \"Measure 4 corners + visual (G30)\" to probe the bed and compute M4 knob turns (CW=lower, CCW=raise).",
+      tram_c35_tip: "<b>C35 / AML Tip:</b> on this firmware, <b>C35</b> output appears only on the LCD status bar (use <b>4× G30</b> for the in-plugin chart). After using <b>AML</b> (Adaptive Mesh Leveling), verify/reset <code>C29</code> margins before tramming.",
+      lbl_save_c29_margins: "Save C29 margins:",
+      btn_ram_only: "RAM only",
+      btn_save_eeprom_m500: "Save EEPROM (M500)",
+      hdr_tilt_mesh: "Tilt Mesh (G29 J Active Mesh Tilt)",
+      sub_tilt_mesh: "Quickly tilt-align a saved mesh plane before printing without probing all 25 points.",
+      lbl_load_slot: "Load slot (G29 L)",
+      opt_current_ram_mesh: "Current mesh in RAM",
+      lbl_tilt_mode: "Tilt mode (G29 J)",
+      opt_tilt_j: "G29 J (3 points &mdash; standard)",
+      opt_tilt_j2: "G29 J2 (2x2 grid = 4 pts)",
+      opt_tilt_j3: "G29 J3 (3x3 grid = 9 pts)",
+      chk_tilt_m420: "Enable M420 S1 after Tilt",
+      btn_run_tilt: "Run Tilt Mesh (G29 J)",
+      hdr_tilt_delta: "Plane change after Tilt (Δ Z mm)",
+      sub_tilt_ram_save: "Tilt runs in RAM; optionally save the modified mesh:",
+      btn_save_tilt_eeprom: "Save result to EEPROM slot (G29 S + M500)",
+      sub_probe_test: "BLTouch repeatability test and ProUI Z-offset / probe speed tuning.",
+      badge_no_m48: "No M48 measurement",
+      hdr_m48_params: "M48 Test Parameters",
+      lbl_m48_p: "Samples P (3..20)",
+      lbl_m48_v: "Log verbosity (V)",
+      title_m48_v: "Verbosity level of M48 output over USB",
+      opt_m48_v4: "4 &mdash; Samples + details (recommended)",
+      opt_m48_v2: "2 &mdash; Samples + mean",
+      opt_m48_v1: "1 &mdash; Basic",
+      opt_m48_v0: "0 &mdash; Final stats only",
+      lbl_m48_x: "X (optional)",
+      lbl_m48_y: "Y (optional)",
+      ph_center: "center",
+      title_m48_l: "Number of random XY moves between probes to detect belt/carriage backlash",
+      lbl_m48_l: "XY moves between (L: 0..10)",
+      title_m48_e: "Stows and deploys BLTouch pin between each probe (conflicts with M401 S1 HS Mode)",
+      chk_m48_e: "Stow/deploy pin between (E)",
+      title_m48_hs: "Temporarily disables HS (M401 S0) before M48 E and restores M401 S1 afterwards",
+      chk_m48_hs: "Temp. disable HS (M401 S0) for E",
+      chk_restore_m420: "Restore M420 S1 after M48",
+      btn_run_m48: "Run Probe Test (M48)",
+      hint_m48_params: "<b>V</b> = output verbosity (V4 required for live chart). <b>L</b> = random XY moves between samples (mechanical backlash test, 0 = stationary). <b>E</b> = stow pin after each sample (requires HS mode disabled during test).",
+      hdr_probe_offsets: "BLTouch Offsets & Parameters (M851 + C851)",
+      lbl_c851_s: "Z Speed (C851 S)",
+      lbl_apply_offsets: "Apply offsets:",
+      probe_count_init: "Samples completed: 0 / 0",
+      probe_wait_init: "Waiting to start M48",
+      sub_mpc: "Model Predictive Control for the hotend (E0).",
+      btn_read_m503: "Read M503",
+      lbl_mpc_p: "P (Heater power W)",
+      lbl_mpc_c: "C (Heat capacity J/K)",
+      lbl_mpc_r: "R (Sensor)",
+      lbl_mpc_a: "A (Ambient)",
+      lbl_mpc_f: "F (Fan)",
+      lbl_mpc_h: "H (Filament)",
+      lbl_target_temp_s: "Target temp S (&deg;C):",
+      btn_run_mpc: "Run M306 T",
+      mpc_ready_hint: "Ready for MPC autotune (M306 T). Timeout: 20 min. PTFE max 260&deg;C.",
+      lbl_save_mpc_choice: "MPC parameter save option:",
+      btn_apply_ram_m306: "Apply to RAM (M306)",
+      btn_save_eeprom_m306: "Save EEPROM (M306 + M500)",
+      hdr_bed_pid: "Bed PID Settings (M304 / M303)",
+      sub_bed_pid: "PID controller tuning for the heated bed (E-1).",
+      lbl_pid_temp_s: "Temp S (&deg;C):",
+      lbl_pid_cycles: "Cycles C:",
+      btn_run_pid: "Run M303 E-1",
+      pid_cycle_init: "Cycle: 0 / 5",
+      pid_ready_hint: "Ready (timeout: 20 min)",
+      lbl_save_pid_choice: "Bed PID parameter save option:",
+      btn_apply_ram_m304: "Apply to RAM (M304)",
+      btn_save_eeprom_m304: "Save EEPROM (M304 + M500)",
+      hdr_c104: "Maximum Hotend Temperature (C104 U1 T_ &mdash; Advanced)",
+      sub_c104: "Hidden by default to protect the PTFE tube from overheating (&gt; 260&deg;C requires an all-metal hotend).",
+      chk_show_c104: "Show advanced C104 U1 T_",
+      warn_c104_ptfe: "<b>Thermal Warning (PTFE):</b> the stock PTFE tube on Ender 3 V2 degrades above <b>260&deg;C</b> (toxic fumes and nozzle clogs). Setting a limit &gt; 260&deg;C is safe only with an <b>All-Metal / Bi-Metal</b> heatbreak.",
+      lbl_c104_limit: "Max hotend limit (C104 T, &deg;C):",
+      chk_confirm_ptfe: "I confirm safe hardware (All-Metal if &gt; 260&deg;C)",
+      lbl_save_c104_choice: "C104 save option:",
+      btn_apply_ram_c104: "Apply to RAM (C104 U1 T)",
+      btn_save_eeprom_c104: "Save EEPROM (C104 U1 T + M500)",
+      hdr_kinematics: "Safe Kinematics (C100–C102) & Parking (C125 / G27) Configurator",
+      sub_kinematics: "Before changing limits, create a <b>C10</b> backup from M503. No automatic <code>M500</code> — test new bounds in RAM first at low speed with a hand near the 24V power switch.",
+      btn_read_printer_m503: "Read from printer (M503)",
+      btn_gen_c10_m503: "Generate C10 backup from M503",
+      btn_default_e3v2_kin: "Load stock E3V2 (230 / 248)",
+      hdr_kin_bounds: "Physical Limits (C100, C101) & Bed Size (C102)",
+      sub_kin_bounds: "Required constraints: <code>C100 Min &lt; Bed C102 ≤ C101 Max</code>. Note: MRiscoC M503 often omits <code>Z</code> in <code>C100</code> — leaving it empty omits <code>Z</code>.",
+      lbl_min_z_opt: "Min Z opt. (C100 Z)",
+      ph_empty_no_z: "empty = omit Z",
+      lbl_bed_x: "Print bed X (C102 X)",
+      lbl_bed_y: "Print bed Y (C102 Y)",
+      kin_checking: "Checking kinematic constraints...",
+      lbl_apply_kin: "Apply C100–C102:",
+      btn_ram_kin: "RAM only (C100–C102)",
+      hdr_park: "Head Park Position (C125 + G27 P2)",
+      sub_park: "Park position must stay within <code>C100..C101</code> bounds. <code>G28</code> homing is always required before <code>G27 P2</code> (prevents \"Head cannot be parked\" error).",
+      chk_park_c125: "Send C125 to RAM before test",
+      chk_park_g28: "Home G28 first (G27 P2 safety)",
+      btn_test_park: "Test Parking (G27 P2)",
+      lbl_apply_c125: "Apply C125:",
+      btn_ram_c125: "RAM only (C125)",
+      hdr_lcd_themes: "MRiscoC LCD Color Themes (C11)",
+      sub_lcd_themes: "DWIN hardware color ranges: R (0..31), G (0..63), B (0..31). Changes can be previewed live on the printer screen.",
+      btn_load_palette: "Load palette",
+      hdr_lcd_preview: "Ender 3 V2 LCD Screen Preview",
+      hdr_lcd_elements: "UI Elements (C11 E2..E19)",
+      lbl_apply_c11: "Apply C11 theme on printer:",
+      btn_save_in_plugin: "Save in plugin",
+      btn_send_lcd_live: "Send live to LCD (RAM)",
+      btn_send_lcd_eeprom: "Send + save to EEPROM (M500)",
+      btn_gen_gco: "Generate .gco script",
+      hdr_c11_script: "C10 / C11 Theme Script (.gcode / .gco)",
+      btn_copy: "Copy",
+      btn_download_c11: "Download theme_c11.gco",
+      hdr_sd_files: "Printer SD Card Files (M20 L / M23+M24 / M30 / M524)",
+      sub_sd_files: "Displays <code>.gcode</code> and <code>.gco</code> files (including subdirectories, skipping hidden macOS files).",
+      btn_sd_refresh: "Refresh (M20 L)",
+      btn_sd_cancel: "Cancel Print (M524)",
+      ph_sd_search: "Filter by filename or folder...",
+      opt_all_folders: "All folders",
+      pill_spool: "Hybrid spooler: PSRAM &le; 6 MB | LittleFS &gt; 6 MB",
+      th_gcode_file: "G-code File",
+      th_folder: "Folder",
+      th_short_path: "8.3 Path (Marlin)",
+      th_size: "Size",
+      th_actions: "Actions",
+      sd_table_empty_init: "Click \"Refresh (M20 L)\" to load the file list from the printer's SD card.",
+      hdr_console: "Serial Console (G / M / T / C)",
+      chk_hide_m105: "Hide cyclic M105",
+      btn_clear_view: "Clear view",
+      ph_cmd_input: "Enter G, M, T, or C command (e.g. G28, M503, M420 V, C108)",
+      btn_send_exec: "Send (exec)",
+      hdr_c10_backup: "EEPROM Configuration Backup (C10 .gco) & Manual M500 Save",
+      sub_c10_backup: ".gco files starting with \"C10 \" allow easy settings restoration from the SD card in MRiscoC.",
+      btn_gen_c10: "Generate C10 backup from M503",
+      btn_copy_clip: "Copy to clipboard",
+      btn_download_gco: "Download .gco",
+      btn_save_ram_eeprom: "Save all RAM to EEPROM (M500)",
+      ph_c10_box: "Click \"Generate C10 backup from M503\" to create a current backup...",
+      hdr_bft: "Binary SD Transfer (BFT M28 B1) & Marlin Capabilities",
+      sub_bft: "Auto-detected from <code>M115</code> on USB connect. BFT protects JPEG thumbnails and comments from truncation during transfer.",
+      chk_use_bft: "Use binary BFT transfer (<code>M28 B1</code>) for SD uploads (recommended)",
+      btn_refresh_status: "Refresh status",
+      hint_orca_thumb: "OrcaSlicer tip &rarr; <strong>Printer Settings &rarr; Basic Information</strong>: set <code>G-code thumbnails: 230x180</code> and <code>Thumbnail format: JPG</code> (&lt; 20 KB) so the Ender 3 V2 LCD displays the model preview.",
+      hdr_pipeline: "SlicingPipeline (Stage 6): MRiscoC Headers & Adaptive Mesh",
+      sub_pipeline: "Shared post-processor configuration (<code>psGCodePostProcess</code> and CLI <code>--postprocess</code>). Never calls <code>M500</code>.",
+      btn_fetch_c29_m503: "Fetch C29 bounds from M503",
+      chk_pl_enabled: "Enable post-processor",
+      chk_pl_thumb: "Convert <code>thumbnail_JPG</code> &rarr; <code>thumbnail</code> (strip PNG)",
+      chk_pl_meta: "Inject <code>;TIME / ;Filament / ;MINX..MAXZ</code>",
+      chk_pl_c108: "Dismiss Auto Build Mesh screen after <code>G29 P1</code> and continue (<code>C108</code>)",
+      chk_pl_replace: "Replace static load (<code>G29 L / M420</code>) with selected mode",
+      chk_pl_autosave: "Save mesh before continuing (<code>G29 S&lt;slot&gt;</code>)",
+      lbl_save_slot: "Save slot:",
+      hint_pl_autosave: "Note: auto-save wears board Flash; for <code>C29 A</code> use an auxiliary slot (e.g. 6) to avoid overwriting your full slot 0 mesh.",
+      lbl_pl_mesh_mode: "Leveling after <code>G28</code>",
+      opt_mesh_none: "Do not modify start G-code",
+      opt_mesh_ubl: "UBL Load + Tilt (G29 L<slot> + A + J)",
+      opt_mesh_aml: "MRiscoC AML 2.0 (C29 A + G29 P1 + G29 A)",
+      opt_mesh_adaptive: "Adaptive mesh to model bounds (C29 L/R/F/B + G29 P1)",
+      lbl_pl_slot: "UBL Slot",
+      lbl_pl_margin: "Margin mm",
+      lbl_pl_gridx: "Grid X",
+      lbl_pl_gridy: "Grid Y",
+      btn_save_pl: "Save post-processor config",
+      btn_copy_cli: "Copy CLI post-processor command",
+      hdr_gcode_inspector: "G-code Inspector, Formatting & SD Card Upload",
+      btn_inspect_gcode: "Inspect & Check",
+      btn_preview_save_gcode: "Preview & Save .gcode",
+      btn_upload_sd_bft: "Upload to SD (BFT)",
+      btn_upload_print: "Upload & Print",
+      thumb_placeholder: "No JPEG 230×180 preview",
+      gcode_meta_empty: "Select a <code>.gcode</code> file exported from OrcaSlicer to verify the JPEG thumbnail (&lt; 20 KB), MRiscoC headers, and model bounds, then upload via <code>M28 B1</code>.",
+      hdr_last_pl_report: "Last Automatic SlicingPipeline Report",
+      last_pl_empty: "No <code>psGCodePostProcess</code> run recorded in this session yet. After slicing in OrcaSlicer or running the inspector, the full report (bounds, thumbnail, injected G29/C29) will appear here.",
+      hdr_modal_title: "Preview & Save Formatted G-code File",
+      btn_modal_close_top: "&times; Close & Return",
+      lbl_save_path: "Save path:",
+      btn_pick_path: "Choose path...",
+      btn_save_disk: "Save .gcode to disk",
+      lbl_quick_dirs: "Quick folders:",
+      btn_dir_downloads: "Downloads",
+      btn_dir_desktop: "Desktop",
+      btn_dir_documents: "Documents",
+      ph_gcode_preview: "Formatted G-code preview...",
+      btn_modal_close_foot: "Close & Return to Plugin",
+      // Dynamic JS strings
+      js_mpc_empty: "Run M306 T to view the heating/cooling curve and PWM power.",
+      js_pid_empty: "Run M303 E-1 to view bed oscillation curve and B@ power.",
+      js_mpc_empty_short: "Run M306 T...",
+      js_pid_empty_short: "Run M303 E-1...",
+      js_preset_ptfe_warn: "Warning: preset exceeds 260°C (unsafe for PTFE heatbreak).",
+      js_btn_del: "Delete",
+      js_btn_print: "Print",
+      js_temp_collecting: "Collecting temperature samples from ESP32-S3...",
+      js_tooltip_temps: "{ts} | Hotend: {ha}/{ht}°C | Bed: {ba}/{bt}°C",
+      js_back_lbl: "Back",
+      js_front_lbl: "Front",
+      js_mesh_range: "Range",
+      js_mesh_mean: "Mean",
+      js_probe_no_samples: "No individual samples (use V=4). Mean: {mean} | Sigma: {sigma}",
+      js_probe_empty: "Run M48 to view BLTouch probe sample distribution.",
+      js_lcd_bed: "Bed:",
+      js_kin_missing: "Fill in all required numeric kinematics and park fields.",
+      js_kin_bad_z: "Invalid C100 Min Z value.",
+      js_kin_err_x: "X constraint error: required C100 Min X < Bed C102 X ≤ C101 Max X.",
+      js_kin_err_y: "Y constraint error: required C100 Min Y < Bed C102 Y ≤ C101 Max Y.",
+      js_kin_err_z: "Z constraint error: required C100 Min Z < C101 Max Z.",
+      js_kin_no_data: "No valid data for geometry preview.",
+      js_kin_bed_lbl: "Bed {x}×{y}",
+      js_kin_valid: "Constraints valid: C100 ({x0},{y0}{z0}) | Bed {bx}×{by} | Max {mx}×{my}×{mz}",
+      js_kin_badge_ok: "Bed: {bx}×{by} | Phys: {mx}×{my}×{mz}",
+      js_kin_badge_err: "Invalid geometry",
+      js_cmp_param: "Parameter",
+      js_cmp_before: "Before (M503)",
+      js_cmp_after: "After (Autotune)",
+      js_cmp_delta: "Delta Δ",
+      js_bridge_offline: "ESP32 Offline",
+      js_usb_unknown: "USB: Unknown",
+      js_target_host: "Target host: {host}",
+      js_no_bridge_conn: "No bridge connection: {err}",
+      js_bridge_online: "Bridge Online",
+      js_usb_connected: "USB: Ender 3 V2 Connected",
+      js_usb_offline: "USB: Printer Offline (turn on 24V)",
+      js_sd_writing: "SD: Writing {pct}%{src}",
+      js_sd_busy: "SD: Busy",
+      js_sd_ready: "SD: Ready",
+      js_last_bridge_err: "Last bridge error: {err}",
+      js_poll_range_err: "Poll interval must be between 1 and 10 s.",
+      js_saving_host: "Saving host and testing connection...",
+      js_temp_ptfe_err: "Warning: temperature > 260°C is unsafe for a PTFE heatbreak!",
+      js_cmd_empty: "Enter a G, M, T, or C command.",
+      js_cmd_invalid: "Invalid format. Use G, M, T, or C prefix followed by a number.",
+      js_confirm_mpc_ptfe: "Warning: temperature {temp}°C exceeds PTFE limit (260°C). Continue?",
+      js_pid_heating: "Heating bed...",
+      js_confirm_c104_ptfe: "PTFE WARNING: Setting hotend limit C104 T{temp}°C (> 260°C) requires an All-Metal heatbreak. Continue?",
+      js_confirm_c104_eeprom: "Save new limit C104 T{temp}°C permanently to EEPROM (M500)?",
+      js_kin_defaults_inserted: "Loaded stock MRiscoC Ender 3 V2 dimensions (not sent to printer yet).",
+      js_confirm_kin_eeprom: "Save kinematics limits C100–C102 permanently to EEPROM (M500)? Make sure you have a C10 backup first.",
+      js_confirm_park_eeprom: "Save park position C125 permanently to EEPROM (M500)?",
+      js_lcd_palette_loaded: "Loaded palette preview: {name}",
+      js_confirm_m500: "Are you sure you want to permanently save all current RAM settings to printer EEPROM (M500)?",
+      js_sd_root: "/ (Root folder)",
+      js_sd_files_count: "SD files: {n}",
+      js_sd_media_refresh: "SD Card: Refreshing...",
+      js_sd_media_ready: "SD Card: Ready",
+      js_sd_media_err: "SD Card: Missing / Error",
+      js_sd_truncated: "List truncated to 256 files (.gcode/.gco).",
+      js_sd_empty_media: "No .gcode / .gco files found on SD card.",
+      js_sd_no_media: "Insert microSD card into printer and click Refresh (M20 L).",
+      js_sd_no_match: "No files matching filter.",
+      js_confirm_sd_print: "Start print from SD card?\n\nFile: {longPath}\n8.3 Path (M23/M24): {shortPath}",
+      js_confirm_sd_delete: "Are you sure you want to PERMANENTLY delete this file from the printer SD card (M30)?\n\nFile: {longPath}\n8.3 Path: {shortPath}",
+      js_confirm_sd_cancel: "Cancel current SD card print using MRiscoC recommended M524 command?",
+      js_bft_offline: "Printer Offline",
+      js_bft_sd_offline: "SD Transfer: Printer Offline",
+      js_bft_wait_m115: "BFT: Waiting for M115",
+      js_bft_sd_checking: "SD Transfer: Checking M115...",
+      js_bft_ascii_no_fw: "ASCII M28 (BFT not in FW)",
+      js_bft_on: "BFT M28 B1 Active",
+      js_bft_off: "BFT: Disabled (ASCII M28)",
+      js_c29_copied: "Copied C29 probe bounds from M503 — click \"Save post-processor config\".",
+      js_m503_fetching: "No M503 parameters loaded — querying printer...",
+      js_gcode_pick_first: "Select a .gcode file first.",
+      js_gcode_selected: "Selected file: {name} ({size}) — loading and analyzing...",
+      js_confirm_upload_print: "Upload formatted G-code to SD card and START printing immediately?",
+      js_gcode_read_err: "Failed to read G-code file: {err}",
+      js_thumb_pill: "Thumbnail: JPG {w}x{h} ({kb} KB / {b64} B Base64){lim}",
+      js_thumb_ok: " [OK <= 25000 B Base64]",
+      js_thumb_too_big: " [TOO LARGE > 25000 B Base64!]",
+      js_thumb_png: "Thumbnail: PNG detected (incompatible with LCD!)",
+      js_thumb_none: "Thumbnail: no JPEG",
+      js_gcode_meta_tpl: "File: <strong>{name}</strong> ({orig} &rarr; {fin})<br>Time: <strong>{t}</strong> | Filament: <strong>{fil} m</strong> | Layer: <strong>{lh} mm</strong><br>Model bounds: X [{minx}..{maxx}] Y [{miny}..{maxy}] Z [{minz}..{maxz}] mm<br>Start G-code (mesh): <strong>{act}</strong>",
+      js_pl_injected: "Injected lines after G28:",
+      js_pl_warnings: "Warnings:",
+      js_modal_trunc: "Preview truncated (head & tail) for performance — saving to disk writes 100% of the file.",
+      js_modal_ready: "Ready to save to disk. Choose path or click \"Save .gcode to disk\".",
+      js_pick_opening: "Opening macOS save file dialog...",
+      js_enter_save_path: "Enter target path to save the .gcode file.",
+      js_no_fmt_buf: "No formatted file buffer — click \"Preview & Save .gcode\" first.",
+      js_tram_err: "Error",
+      js_tram_err_pref: "Error: {err}",
+      js_tram_range: "Range: {rng} mm",
+      js_tram_g30_done: "Mean Z: {mean} mm | Range: {rng} mm. Adjust knobs per diagram and re-measure.",
+      js_tram_c35_msg: "Check printer LCD screen and press C108.",
+      js_tram_no_g35: "G35 is not enabled in this firmware — use \"Measure 4 corners + visual (G30)\" or LCD (C35).",
+      js_tram_g35_done: "G35 finished.",
+      js_tilt_summary: " | Mean: {bm} → {am} mm | Range: {br} → {ar} mm",
+      js_probe_last: "Last sample #{idx}: {z} mm (avg {mean})",
+      js_probe_done_cmd: "M48 finished",
+      js_probe_done_lbl: "Finished",
+      js_probe_stat_samples: "Samples",
+      js_probe_stat_mean: "Mean",
+      js_probe_stat_range: "Range",
+      js_mpc_done: "MPC calibration finished",
+      js_mpc_no_samples: "No temperature samples from M306 T run.",
+      js_pid_bed_live: "Bed: {t} / {tgt}°C | B@: {pwm}%",
+      js_pid_done_ok: "Bed PID Autotune finished",
+      js_pid_done_fail: "Finished without Kp/Ki/Kd output",
+      js_pid_no_samples: "No temperature samples from M303 run.",
+      js_path_picked: "Selected path: {path} — click \"Save .gcode to disk\".",
+      js_path_cancelled: "Dialog cancelled — enter path manually or use quick folders.",
+      js_path_err: "Failed to open system dialog.",
+      js_saved_disk: "Saved to disk: {path} ({size})",
+      js_save_err: "Save error: {err}",
+      js_unknown_err: "unknown error",
+      js_exec_err: "Error {cmd}: {err}",
+      js_exec_fail: "failed",
+      js_exec_log_err: "Execution error",
+    },
+  };
+
+  function tr(key, vars) {
+    const dict = I18N[currentLang] || I18N.pl;
+    let s = (dict && dict[key] !== undefined) ? dict[key] : (I18N.pl[key] !== undefined ? I18N.pl[key] : key);
+    if (vars && typeof vars === "object") {
+      Object.keys(vars).forEach(function (k) {
+        s = s.split("{" + k + "}").join(String(vars[k] !== undefined ? vars[k] : ""));
+      });
+    }
+    return s;
+  }
+
+  function applyI18n() {
+    document.documentElement.lang = currentLang;
+    const btnPl = document.getElementById("langBtnPl");
+    const btnEn = document.getElementById("langBtnEn");
+    if (btnPl) btnPl.classList.toggle("active", currentLang === "pl");
+    if (btnEn) btnEn.classList.toggle("active", currentLang === "en");
+
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      el.textContent = tr(el.getAttribute("data-i18n"));
+    });
+    document.querySelectorAll("[data-i18n-html]").forEach(function (el) {
+      el.innerHTML = tr(el.getAttribute("data-i18n-html"));
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) {
+      el.setAttribute("placeholder", tr(el.getAttribute("data-i18n-placeholder")));
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach(function (el) {
+      el.setAttribute("title", tr(el.getAttribute("data-i18n-title")));
+    });
+
+    const optsWrap = document.getElementById("connOptsWrap");
+    const optsBtn = document.getElementById("connOptsBtn");
+    if (optsWrap && optsBtn) {
+      optsBtn.textContent = (optsWrap.style.display === "none") ? tr("btn_opts_closed") : tr("btn_opts_open");
+    }
+
+    renderPresetButtons();
+    if (editingPresets) renderPresetEditor();
+    if (lcdElements.length > 0) {
+      const sel = document.getElementById("lcdPresetSelect");
+      const prevVal = sel ? sel.value : "";
+      if (sel && Object.keys(lcdPresets).length > 0) {
+        sel.innerHTML = "";
+        Object.keys(lcdPresets).forEach(function (k) {
+          const opt = document.createElement("option");
+          opt.value = k;
+          opt.textContent = (currentLang === "en" && lcdPresets[k].nameEn) ? lcdPresets[k].nameEn : (lcdPresets[k].name || k);
+          sel.appendChild(opt);
+        });
+        if (prevVal) sel.value = prevVal;
+      }
+      renderLcdThemeEditor();
+      drawLcdPreviewCanvas();
+    }
+    drawTempChart();
+    if (currentMesh) renderMeshData(currentMesh);
+    drawTrammingCanvas(lastTramResult);
+    if (lastProbeResult) drawProbeChart(lastProbeResult);
+    drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", tr("js_mpc_empty"));
+    drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", tr("js_pid_empty"));
+    updateKinPreview();
+    renderSdFilesTable();
+    if (lastBridgeStatus && Object.keys(lastBridgeStatus).length > 0) {
+      renderStatus({ bridgeOnline: true, status: lastBridgeStatus });
+    }
+  }
+
+  window.setLang = function (lang) {
+    const next = (lang === "en") ? "en" : "pl";
+    if (next === currentLang) return;
+    currentLang = next;
+    applyI18n();
+    postAction("set_lang", { lang: currentLang });
+  };
   const cmdHistory = [];
   let historyIdx = -1;
   let seenSeq = 0;
@@ -3663,7 +4592,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const btn = document.getElementById("connOptsBtn");
     const open = wrap.style.display === "none";
     wrap.style.display = open ? "block" : "none";
-    btn.textContent = open ? "Opcje ▴" : "Opcje ▾";
+    btn.textContent = open ? tr("btn_opts_open") : tr("btn_opts_closed");
   };
 
   window.switchTab = function (tabId) {
@@ -3678,8 +4607,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
       drawTrammingCanvas(lastTramResult);
     }
     if (tabId === "thermal") {
-      drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", "Uruchom M306 T, aby zobaczyć krzywą grzania/chłodzenia i moc PWM.");
-      drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", "Uruchom M303 E-1, aby zobaczyć przebieg oscylacji stołu i moc B@.");
+      drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", tr("js_mpc_empty"));
+      drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", tr("js_pid_empty"));
     }
     if (tabId === "kinematics") {
       updateKinPreview();
@@ -3756,10 +4685,14 @@ PANEL_HTML = r"""<!DOCTYPE html>
       if (p.style === "warn") btn.className = "warn";
       else if (p.style === "danger") btn.className = "danger";
       else if (p.style === "sec") btn.className = "sec";
-      btn.textContent = p.name + " (" + p.hotend + "/" + p.bed + "°C)";
+      let pName = p.name;
+      if (p.id === "cooldown" && (pName === "Schłodź" || pName === "Cooldown")) {
+        pName = currentLang === "en" ? "Cooldown" : "Schłodź";
+      }
+      btn.textContent = pName + " (" + p.hotend + "/" + p.bed + "°C)";
       btn.onclick = function () {
         if (Number(p.hotend) > 260) {
-          showBanner("Uwaga: preset przekracza 260°C (niebezpieczne dla łącznika PTFE).", "err");
+          showBanner(tr("js_preset_ptfe_warn"), "err");
         }
         postAction("preset", { preset: p.id });
       };
@@ -3777,7 +4710,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
       const inName = document.createElement("input");
       inName.type = "text";
       inName.value = p.name || "";
-      inName.placeholder = "Nazwa";
+      inName.placeholder = currentLang === "en" ? "Name" : "Nazwa";
       inName.oninput = function () { presetsState[idx].name = inName.value; };
 
       const inHot = document.createElement("input");
@@ -3785,7 +4718,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
       inHot.min = "0";
       inHot.max = "275";
       inHot.value = Number(p.hotend || 0);
-      inHot.title = "Dysza (°C)";
+      inHot.title = tr("hdr_hotend") + " (°C)";
       inHot.oninput = function () { presetsState[idx].hotend = parseInt(inHot.value || "0", 10); };
 
       const inBed = document.createElement("input");
@@ -3793,11 +4726,14 @@ PANEL_HTML = r"""<!DOCTYPE html>
       inBed.min = "0";
       inBed.max = "110";
       inBed.value = Number(p.bed || 0);
-      inBed.title = "Stół (°C)";
+      inBed.title = tr("hdr_bed") + " (°C)";
       inBed.oninput = function () { presetsState[idx].bed = parseInt(inBed.value || "0", 10); };
 
       const sel = document.createElement("select");
-      [["primary", "Niebieski"], ["warn", "Ostrzeg."], ["sec", "Szary"], ["danger", "Czerwony"]].forEach(function (opt) {
+      const styleOpts = currentLang === "en"
+        ? [["primary", "Blue"], ["warn", "Warn"], ["sec", "Gray"], ["danger", "Red"]]
+        : [["primary", "Niebieski"], ["warn", "Ostrzeg."], ["sec", "Szary"], ["danger", "Czerwony"]];
+      styleOpts.forEach(function (opt) {
         const o = document.createElement("option");
         o.value = opt[0];
         o.textContent = opt[1];
@@ -3808,7 +4744,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       const delBtn = document.createElement("button");
       delBtn.className = "danger";
-      delBtn.textContent = "Usuń";
+      delBtn.textContent = tr("js_btn_del");
       delBtn.onclick = function () {
         presetsState.splice(idx, 1);
         renderPresetEditor();
@@ -3938,13 +4874,13 @@ PANEL_HTML = r"""<!DOCTYPE html>
       ctx.moveTo(px, pad.t);
       ctx.lineTo(px, h - pad.b);
       ctx.stroke();
-      const lbl = m === 0 ? "teraz" : ("-" + m + "m");
+      const lbl = m === 0 ? (currentLang === "en" ? "now" : "teraz") : ("-" + m + "m");
       ctx.fillText(lbl, Math.max(pad.l, Math.min(w - 34, px - 12)), h - 6);
     }
 
     if (pts.length === 0) {
       ctx.fillStyle = "#64748b";
-      ctx.fillText("Zbieranie próbek temperatury z ESP32-S3...", pad.l + 14, pad.t + ph / 2);
+      ctx.fillText(tr("js_temp_collecting"), pad.l + 14, pad.t + ph / 2);
       tempPlotMeta = null;
       return;
     }
@@ -3990,7 +4926,13 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (!best) { tip.style.display = "none"; return; }
     const dt = new Date(best.t);
     const tsStr = dt.toTimeString().slice(0, 8);
-    tip.textContent = tsStr + " | Dysza: " + best.ha.toFixed(1) + "/" + best.ht.toFixed(0) + "°C | Stół: " + best.ba.toFixed(1) + "/" + best.bt.toFixed(0) + "°C";
+    tip.textContent = tr("js_tooltip_temps", {
+      ts: tsStr,
+      ha: best.ha.toFixed(1),
+      ht: best.ht.toFixed(0),
+      ba: best.ba.toFixed(1),
+      bt: best.bt.toFixed(0),
+    });
     tip.style.left = Math.min(rect.width - 260, Math.max(8, mx + 10)) + "px";
     tip.style.top = "10px";
     tip.style.display = "block";
@@ -4077,9 +5019,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
     ctx.fillStyle = "#8b949e";
     ctx.font = "11px sans-serif";
-    ctx.fillText("Tył (" + Math.round(bounds.xMin) + "," + Math.round(bounds.yMax) + ")", pad.l, 15);
+    ctx.fillText(tr("js_back_lbl") + " (" + Math.round(bounds.xMin) + "," + Math.round(bounds.yMax) + ")", pad.l, 15);
     ctx.fillText("(" + Math.round(bounds.xMax) + "," + Math.round(bounds.yMax) + ")", w - pad.r - 60, 15);
-    ctx.fillText("Przód (" + Math.round(bounds.xMin) + "," + Math.round(bounds.yMin) + ")", pad.l, h - 8);
+    ctx.fillText(tr("js_front_lbl") + " (" + Math.round(bounds.xMin) + "," + Math.round(bounds.yMin) + ")", pad.l, h - 8);
     ctx.fillText("(" + Math.round(bounds.xMax) + "," + Math.round(bounds.yMin) + ")", w - pad.r - 58, h - 8);
   }
 
@@ -4092,8 +5034,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
       return mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h;
     });
     if (!hit) { tip.style.display = "none"; return; }
-    const valStr = hit.val === null ? "brak pomiaru (.)" : ((hit.val >= 0 ? "+" : "") + hit.val.toFixed(3) + " mm");
-    tip.textContent = "Punkt [" + hit.col + "," + hit.row + "] (" + Math.round(hit.xMm) + "x" + Math.round(hit.yMm) + " mm): " + valStr;
+    const valStr = hit.val === null ? (currentLang === "en" ? "no probe (.)" : "brak pomiaru (.)") : ((hit.val >= 0 ? "+" : "") + hit.val.toFixed(3) + " mm");
+    tip.textContent = (currentLang === "en" ? "Point [" : "Punkt [") + hit.col + "," + hit.row + "] (" + Math.round(hit.xMm) + "x" + Math.round(hit.yMm) + " mm): " + valStr;
     tip.style.left = Math.min(rect.width - 230, Math.max(8, mx + 10)) + "px";
     tip.style.top = Math.max(6, my - 26) + "px";
     tip.style.display = "block";
@@ -4109,7 +5051,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const badge = document.getElementById("meshStatusBadge");
     if (mesh && mesh.rows > 0) {
       const lvlTxt = mesh.levelingEnabled === true ? "M420 ON" : mesh.levelingEnabled === false ? "M420 OFF" : "M420 ?";
-      badge.textContent = (mesh.valid ? "Siatka OK" : "Siatka niekompletna") + " | Slot " + (mesh.slot ?? "?") + " | " + lvlTxt;
+      const okLbl = currentLang === "en" ? "Mesh OK" : "Siatka OK";
+      const incLbl = currentLang === "en" ? "Mesh incomplete" : "Siatka niekompletna";
+      badge.textContent = (mesh.valid ? okLbl : incLbl) + " | Slot " + (mesh.slot ?? "?") + " | " + lvlTxt;
       badge.className = mesh.valid ? "badge ok" : "badge warn";
     }
 
@@ -4119,9 +5063,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
       [
         ["Min", mesh.minZ.toFixed(3) + " mm"],
         ["Max", mesh.maxZ.toFixed(3) + " mm"],
-        ["Rozstęp", mesh.rangeZ.toFixed(3) + " mm"],
-        ["Średnia", mesh.meanZ.toFixed(3) + " mm"],
-        ["Punkty", mesh.probedCount + "/" + mesh.totalCount],
+        [tr("js_mesh_range"), mesh.rangeZ.toFixed(3) + " mm"],
+        [tr("js_mesh_mean"), mesh.meanZ.toFixed(3) + " mm"],
+        [tr("js_probe_stat_samples"), mesh.probedCount + "/" + mesh.totalCount],
         ["Fade Z", (mesh.fadeHeight !== null ? mesh.fadeHeight.toFixed(2) + " mm" : "--")],
       ].forEach(function (kv) {
         const s = document.createElement("span");
@@ -4133,7 +5077,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
     const wrap = document.getElementById("meshTableWrap");
     if (!mesh || !mesh.rows) {
-      wrap.textContent = "Brak danych siatki.";
+      wrap.textContent = currentLang === "en" ? "No mesh data." : "Brak danych siatki.";
       return;
     }
     const tbl = document.createElement("table");
@@ -4188,8 +5132,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
       ctx.fillStyle = "#8b949e";
       ctx.font = "12px sans-serif";
       const msg = (res && typeof res.mean === "number")
-        ? ("Brak pojedynczych próbek (użyj V=4). Średnia: " + res.mean.toFixed(4) + " | Sigma: " + Number(res.sigma || 0).toFixed(5))
-        : "Uruchom M48, aby zobaczyć rozkład próbek sondy BLTouch.";
+        ? tr("js_probe_no_samples", { mean: res.mean.toFixed(4), sigma: Number(res.sigma || 0).toFixed(5) })
+        : tr("js_probe_empty");
       ctx.fillText(msg, pad.l, pad.t + ph / 2);
       return;
     }
@@ -4292,10 +5236,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const analysis = tramData && tramData.analysis ? tramData.analysis : null;
     const advice = analysis && analysis.advice ? analysis.advice : {};
     const layout = [
-      { key: "BL", label: "Tył-Lewy (BL)", x: bx + 12, y: by + 12 },
-      { key: "BR", label: "Tył-Prawy (BR)", x: bx + bw - 12, y: by + 12, right: true },
-      { key: "FL", label: "Przód-Lewy (FL)", x: bx + 12, y: by + bh - 12, bottom: true },
-      { key: "FR", label: "Przód-Prawy (FR)", x: bx + bw - 12, y: by + bh - 12, right: true, bottom: true },
+      { key: "BL", label: tr("corner_bl"), x: bx + 12, y: by + 12 },
+      { key: "BR", label: tr("corner_br"), x: bx + bw - 12, y: by + 12, right: true },
+      { key: "FL", label: tr("corner_fl"), x: bx + 12, y: by + bh - 12, bottom: true },
+      { key: "FR", label: tr("corner_fr"), x: bx + bw - 12, y: by + bh - 12, right: true, bottom: true },
     ];
 
     layout.forEach(function (pt) {
@@ -4334,7 +5278,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
       } else {
         ctx.fillStyle = "#8b949e";
         ctx.font = "11px sans-serif";
-        ctx.fillText("Oczekuje na G30 / G35", rx + 8, ry + 38);
+        ctx.fillText(currentLang === "en" ? "Waiting for G30 / G35" : "Oczekuje na G30 / G35", rx + 8, ry + 38);
       }
     });
   }
@@ -4488,7 +5432,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
     ctx.fillText("MRiscoC ProUI", sx + 12, sy + 20);
 
     // Kafelki menu glownego (E3 cursor, E7 selected, E6 text)
-    const items = ["Drukuj (Print)", "Przygotuj", "Sterowanie", "Poziomowanie"];
+    const items = currentLang === "en"
+      ? ["Print", "Prepare", "Control", "Leveling"]
+      : ["Drukuj (Print)", "Przygotuj", "Sterowanie", "Poziomowanie"];
     items.forEach(function (lbl, idx) {
       const ix = sx + 12 + (idx % 2) * ((sw - 32) / 2 + 8);
       const iy = sy + 42 + Math.floor(idx / 2) * 58;
@@ -4519,7 +5465,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     ctx.fillRect(sx + 14, sy + 178, (sw - 28) * 0.64, 20);
     ctx.fillStyle = dwinToCss(16);
     ctx.font = "bold 11.5px sans-serif";
-    ctx.fillText("64%  Zapis SD", sx + sw / 2 - 36, sy + 192);
+    ctx.fillText(currentLang === "en" ? "64%  SD Print" : "64%  Zapis SD", sx + sw / 2 - 36, sy + 192);
 
     // Mini okienko Popup (E12/E13) i Alert (E14/E15)
     ctx.fillStyle = dwinToCss(12);
@@ -4536,8 +5482,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
     // Wskazniki temperatur & koordynatow (E18 indFg, E19 coordFg)
     ctx.fillStyle = dwinToCss(6);
     ctx.font = "11px sans-serif";
-    ctx.fillText("Dysza:", sx + 14, sy + 280);
-    ctx.fillText("Stół:", sx + sw / 2 + 4, sy + 280);
+    ctx.fillText(currentLang === "en" ? "Hotend:" : "Dysza:", sx + 14, sy + 280);
+    ctx.fillText(tr("js_lcd_bed"), sx + sw / 2 + 4, sy + 280);
     ctx.fillStyle = dwinToCss(18);
     ctx.font = "bold 13px ui-monospace, monospace";
     ctx.fillText("205 / 205", sx + 14, sy + 298);
@@ -4561,7 +5507,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
       Object.keys(lcdPresets).forEach(function (k) {
         const o = document.createElement("option");
         o.value = k;
-        o.textContent = lcdPresets[k].name || k;
+        o.textContent = (currentLang === "en" && lcdPresets[k].nameEn) ? lcdPresets[k].nameEn : (lcdPresets[k].name || k);
         sel.appendChild(o);
       });
     }
@@ -4580,7 +5526,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
       const lbl = document.createElement("span");
       lbl.className = "sub";
       lbl.style.color = "#cbd5e1";
-      lbl.textContent = "E" + el.e + " " + el.label;
+      lbl.textContent = "E" + el.e + " " + ((currentLang === "en" && el.labelEn) ? el.labelEn : el.label);
 
       const cp = document.createElement("input");
       cp.type = "color";
@@ -4651,28 +5597,34 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const req = ["c100X", "c100Y", "c101X", "c101Y", "c101Z", "c102X", "c102Y", "c125X", "c125Y", "c125Z"];
     for (let i = 0; i < req.length; i++) {
       if (k[req[i]] === null || Number.isNaN(k[req[i]])) {
-        return "Uzupełnij wszystkie wymagane pola liczbowe kinematyki i parkowania.";
+        return tr("js_kin_missing");
       }
     }
-    if (k.c100Z !== null && Number.isNaN(k.c100Z)) return "Nieprawidłowa wartość C100 Min Z.";
+    if (k.c100Z !== null && Number.isNaN(k.c100Z)) return tr("js_kin_bad_z");
     if (!(k.c100X < k.c102X && k.c102X <= k.c101X)) {
-      return "Błąd relacji X: wymagane C100 Min X < Stół C102 X ≤ C101 Max X.";
+      return tr("js_kin_err_x");
     }
     if (!(k.c100Y < k.c102Y && k.c102Y <= k.c101Y)) {
-      return "Błąd relacji Y: wymagane C100 Min Y < Stół C102 Y ≤ C101 Max Y.";
+      return tr("js_kin_err_y");
     }
     if (k.c100Z !== null && !(k.c100Z < k.c101Z)) {
-      return "Błąd relacji Z: wymagane C100 Min Z < C101 Max Z.";
+      return tr("js_kin_err_z");
     }
     const zFloor = k.c100Z === null ? 0 : k.c100Z;
     if (!(k.c100X <= k.c125X && k.c125X <= k.c101X)) {
-      return "C125 Park X poza zakresem fizycznym C100..C101 X.";
+      return currentLang === "en"
+        ? "C125 Park X is outside physical bounds C100..C101 X."
+        : "C125 Park X poza zakresem fizycznym C100..C101 X.";
     }
     if (!(k.c100Y <= k.c125Y && k.c125Y <= k.c101Y)) {
-      return "C125 Park Y poza zakresem fizycznym C100..C101 Y.";
+      return currentLang === "en"
+        ? "C125 Park Y is outside physical bounds C100..C101 Y."
+        : "C125 Park Y poza zakresem fizycznym C100..C101 Y.";
     }
     if (!(zFloor <= k.c125Z && k.c125Z <= k.c101Z)) {
-      return "C125 Park Z poza zakresem " + zFloor + ".." + k.c101Z + " mm.";
+      return currentLang === "en"
+        ? ("C125 Park Z is outside range " + zFloor + ".." + k.c101Z + " mm.")
+        : ("C125 Park Z poza zakresem " + zFloor + ".." + k.c101Z + " mm.");
     }
     return "";
   }
@@ -4688,7 +5640,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (!k || [k.c100X, k.c100Y, k.c101X, k.c101Y, k.c102X, k.c102Y, k.c125X, k.c125Y].some(function (v) { return v === null || Number.isNaN(v); })) {
       ctx.fillStyle = "#9ca3af";
       ctx.font = "12px sans-serif";
-      ctx.fillText("Brak poprawnych danych do podglądu geometrii.", 16, h / 2);
+      ctx.fillText(tr("js_kin_no_data"), 16, h / 2);
       return;
     }
 
@@ -4729,9 +5681,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
     // Etykiety granic
     ctx.fillStyle = "#86efac";
     ctx.font = "10.5px sans-serif";
-    ctx.fillText("Stół " + k.c102X + "×" + k.c102Y, bx0 + 5, by1 + 13);
+    ctx.fillText(tr("js_kin_bed_lbl", { x: k.c102X, y: k.c102Y }), bx0 + 5, by1 + 13);
     ctx.fillStyle = "#93c5fd";
-    ctx.fillText("Fiz. C101 (" + k.c101X + "," + k.c101Y + ")", fx0 + 5, fy1 - 4);
+    ctx.fillText((currentLang === "en" ? "Phys. C101 (" : "Fiz. C101 (") + k.c101X + "," + k.c101Y + ")", fx0 + 5, fy1 - 4);
 
     // Punkt parkowania C125
     const px = tx(k.c125X), py = ty(k.c125Y);
@@ -4763,15 +5715,27 @@ PANEL_HTML = r"""<!DOCTYPE html>
       msgEl.style.color = "var(--err-fg)";
       msgEl.textContent = err;
       badge.className = "badge err";
-      badge.textContent = "Niepoprawna geometria";
+      badge.textContent = tr("js_kin_badge_err");
     } else {
       msgEl.style.color = "var(--ok-fg)";
-      msgEl.textContent =
-        "Relacje poprawne: C100 (" + k.c100X + "," + k.c100Y + (k.c100Z !== null ? "," + k.c100Z : "") +
-        ") | Stół " + k.c102X + "×" + k.c102Y +
-        " | Max " + k.c101X + "×" + k.c101Y + "×" + k.c101Z;
+      msgEl.textContent = tr("js_kin_valid", {
+        x0: k.c100X,
+        y0: k.c100Y,
+        z0: (k.c100Z !== null ? "," + k.c100Z : ""),
+        bx: k.c102X,
+        by: k.c102Y,
+        mx: k.c101X,
+        my: k.c101Y,
+        mz: k.c101Z,
+      });
       badge.className = "badge ok";
-      badge.textContent = "Stół: " + k.c102X + "×" + k.c102Y + " | Fiz.: " + k.c101X + "×" + k.c101Y + "×" + k.c101Z;
+      badge.textContent = tr("js_kin_badge_ok", {
+        bx: k.c102X,
+        by: k.c102Y,
+        mx: k.c101X,
+        my: k.c101Y,
+        mz: k.c101Z,
+      });
     }
     drawKinEnvelopeCanvas(k, err);
   };
@@ -4783,7 +5747,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const tbl = document.createElement("table");
     tbl.className = "cmp-table";
     const hdr = document.createElement("tr");
-    ["Parametr", "Przed (M503)", "Po (Autotune)", "Zmiana Δ"].forEach(function (h) {
+    [tr("js_cmp_param"), tr("js_cmp_before"), tr("js_cmp_after"), tr("js_cmp_delta")].forEach(function (h) {
       const th = document.createElement("th");
       th.textContent = h;
       hdr.appendChild(th);
@@ -4825,15 +5789,15 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
     if (!msg.bridgeOnline) {
       lastBridgeStatus = {};
-      httpBadge.textContent = "ESP32 Offline";
+      httpBadge.textContent = tr("js_bridge_offline");
       httpBadge.className = "badge err";
-      usbBadge.textContent = "USB: Nieznany";
+      usbBadge.textContent = tr("js_usb_unknown");
       usbBadge.className = "badge warn";
       sdBadge.textContent = "SD: --";
       sdBadge.className = "badge warn";
-      sysMeta.textContent = "Docelowy host: " + (msg.effectiveHost || msg.configuredHost || "--");
+      sysMeta.textContent = tr("js_target_host", { host: (msg.effectiveHost || msg.configuredHost || "--") });
       bridgeWasOffline = true;
-      if (msg.error) showBanner("Brak połączenia z mostkiem: " + msg.error, "err", "bridge_offline");
+      if (msg.error) showBanner(tr("js_no_bridge_conn", { err: msg.error }), "err", "bridge_offline");
       renderSdFilesTable();
       return;
     }
@@ -4847,27 +5811,27 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
     const st = msg.status || {};
     lastBridgeStatus = st;
-    httpBadge.textContent = "Mostek Online";
+    httpBadge.textContent = tr("js_bridge_online");
     httpBadge.className = "badge ok";
 
     if (st.connected) {
-      usbBadge.textContent = "USB: Ender 3 V2 Połączona";
+      usbBadge.textContent = tr("js_usb_connected");
       usbBadge.className = "badge ok";
     } else {
-      usbBadge.textContent = "USB: Drukarka Offline (włącz 24V)";
+      usbBadge.textContent = tr("js_usb_offline");
       usbBadge.className = "badge err";
     }
 
     if (st.sdBusy && st.sdTotal > 0) {
       const pct = Math.round((100 * (st.sdProgress || 0)) / st.sdTotal);
       const srcTag = (st.spoolSource && st.spoolSource !== "none") ? (" [" + st.spoolSource + "]") : "";
-      sdBadge.textContent = "SD: Zapis " + pct + "%" + srcTag;
+      sdBadge.textContent = tr("js_sd_writing", { pct: pct, src: srcTag });
       sdBadge.className = "badge warn";
       sdProg.style.display = "block";
       sdProg.max = st.sdTotal;
       sdProg.value = st.sdProgress || 0;
     } else {
-      sdBadge.textContent = st.sdBusy ? "SD: Zajęta" : "SD: Gotowa";
+      sdBadge.textContent = st.sdBusy ? tr("js_sd_busy") : tr("js_sd_ready");
       sdBadge.className = st.sdBusy ? "badge warn" : "badge ok";
       sdProg.style.display = "none";
     }
@@ -4877,9 +5841,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const ba = Number(st.bedActual || 0);
     const bt = Number(st.bedTarget || 0);
     document.getElementById("hotendActual").innerHTML = ha.toFixed(1) + " &deg;C";
-    document.getElementById("hotendTarget").innerHTML = "Cel: " + ht.toFixed(0) + " &deg;C";
+    document.getElementById("hotendTarget").textContent = tr("lbl_target_c", { t: ht.toFixed(0) });
     document.getElementById("bedActual").innerHTML = ba.toFixed(1) + " &deg;C";
-    document.getElementById("bedTarget").innerHTML = "Cel: " + bt.toFixed(0) + " &deg;C";
+    document.getElementById("bedTarget").textContent = tr("lbl_target_c", { t: bt.toFixed(0) });
     qBadge.textContent = "T: " + ha.toFixed(1) + "/" + ht.toFixed(0) + " | B: " + ba.toFixed(1) + "/" + bt.toFixed(0);
     qBadge.className = (ht > 0 || bt > 0) ? "badge warn" : "badge ok";
 
@@ -4895,7 +5859,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const rssi = st.wifiRssi ? (st.wifiRssi + " dBm") : "--";
     const activeHost = msg.effectiveHost || msg.configuredHost || "--";
     const lastSpool = (st.lastSpoolSource && st.lastSpoolSource !== "none") ? (" (" + st.lastSpoolSource + ((st.lastTransferMode && st.lastTransferMode !== "none") ? ("/" + String(st.lastTransferMode).toUpperCase()) : "") + ")") : "";
-    const bftLabel = st.bftDetected ? (st.bftSupported ? (st.bftEnabled ? "BFT M28 B1" : "ASCII M28") : "Brak BFT") : "M115 ?";
+    const bftLabel = st.bftDetected ? (st.bftSupported ? (st.bftEnabled ? "BFT M28 B1" : "ASCII M28") : (currentLang === "en" ? "No BFT" : "Brak BFT")) : "M115 ?";
     sysMeta.textContent =
       "Host: " + activeHost +
       " | FW: " + (st.fwVersion || "--") +
@@ -4905,15 +5869,16 @@ PANEL_HTML = r"""<!DOCTYPE html>
       " | FS: " + fsFreeMb + "/" + fsTotalMb + " MB" +
       " | Resend: " + (st.resendTotal || 0) + lastSpool +
       " | USB Drop/Err: " + (st.usbRxDrop || 0) + "/" + (st.usbRxErr || 0);
-    document.getElementById("sdSpoolPill").textContent =
-      "Bufor hybrydowy: PSRAM \u2264 6 MB | LittleFS > 6 MB (wolne: " + fsFreeMb + " MB)";
+    document.getElementById("sdSpoolPill").textContent = currentLang === "en"
+      ? ("Hybrid spooler: PSRAM \u2264 6 MB | LittleFS > 6 MB (free: " + fsFreeMb + " MB)")
+      : ("Bufor hybrydowy: PSRAM \u2264 6 MB | LittleFS > 6 MB (wolne: " + fsFreeMb + " MB)");
     updateBftStatusUi(st);
     renderSdButtonsState();
 
     const bridgeErr = st.lastError ? String(st.lastError) : "";
     if (bridgeErr) {
       if (bridgeErr !== lastBridgeErr) {
-        showBanner("Ostatni błąd mostka: " + bridgeErr, "err", "bridge_last_err");
+        showBanner(tr("js_last_bridge_err", { err: bridgeErr }), "err", "bridge_last_err");
       }
       lastBridgeErr = bridgeErr;
     } else {
@@ -5003,13 +5968,13 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const val = document.getElementById("hostInput").value.trim();
     const fb = document.getElementById("fallbackHostInput").value.trim();
     const ivRaw = Number(document.getElementById("pollIntervalInput").value);
-    if (!val) { showBanner("Podaj adres hosta ESP32.", "err"); return; }
+    if (!val) { showBanner(currentLang === "en" ? "Enter ESP32 host address." : "Podaj adres hosta ESP32.", "err"); return; }
     if (!Number.isFinite(ivRaw) || ivRaw < 1 || ivRaw > 10) {
-      showBanner("Interwał odświeżania musi mieścić się w zakresie 1..10 s.", "err");
+      showBanner(tr("js_poll_range_err"), "err");
       return;
     }
-    showBanner("Zapisywanie hosta i test połączenia...", "info");
-    postAction("save_config", { host: val, fallbackHost: fb, pollInterval: ivRaw });
+    showBanner(tr("js_saving_host"), "info");
+    postAction("save_config", { host: val, fallbackHost: fb, pollInterval: ivRaw, lang: currentLang });
   };
   window.sendPreset = function (hotend, bed) { postAction("set_temps", { hotend: hotend, bed: bed }); };
   window.setSingleTemp = function (kind) {
@@ -5018,7 +5983,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const val = parseInt(raw, 10);
     if (Number.isNaN(val)) return;
     if (kind === "hotend") {
-      if (val > 260) showBanner("Uwaga: temperatura > 260°C jest niebezpieczna dla łącznika PTFE!", "err");
+      if (val > 260) showBanner(tr("js_temp_ptfe_err"), "err");
       postAction("set_temps", { hotend: val, bed: null });
     } else {
       postAction("set_temps", { hotend: null, bed: val });
@@ -5026,16 +5991,16 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
   window.execCmd = function (cmd) {
     document.getElementById("cmdError").textContent = "";
-    document.getElementById("execStateText").textContent = "Wykonywanie " + cmd + "...";
+    document.getElementById("execStateText").textContent = (currentLang === "en" ? "Executing " : "Wykonywanie ") + cmd + "...";
     postAction("exec", { command: cmd });
   };
   window.sendConsoleCmd = function () {
     const input = document.getElementById("cmdInput");
     const errEl = document.getElementById("cmdError");
     const raw = input.value.trim();
-    if (!raw) { errEl.textContent = "Wpisz komendę G, M, T lub C."; return; }
+    if (!raw) { errEl.textContent = tr("js_cmd_empty"); return; }
     if (!/^[GMTCgmtc]\d+(\s.*)?$/.test(raw)) {
-      errEl.textContent = "Niepoprawny format. Użyj prefiksu G, M, T lub C z numerem.";
+      errEl.textContent = tr("js_cmd_invalid");
       return;
     }
     errEl.textContent = "";
@@ -5076,7 +6041,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     p.enableAfter = document.getElementById("meshEnableAfter").checked;
     p.dismissLcd = document.getElementById("meshDismissLcd").checked;
     p.fadeZ = Number(document.getElementById("m420Z").value || 10);
-    document.getElementById("meshProgressText").textContent = "Rozpoczynanie budowania siatki...";
+    document.getElementById("meshProgressText").textContent = currentLang === "en" ? "Starting mesh build..." : "Rozpoczynanie budowania siatki...";
     postAction("build_mesh", p);
   };
   window.saveMeshSlot = function (saveM500) {
@@ -5108,8 +6073,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
   window.runProbeTest = function () {
     const p = Number(document.getElementById("m48P").value || 10);
-    document.getElementById("probeCountText").textContent = "Wykonane pomiary: 0 / " + p;
-    document.getElementById("probeLastSampleText").textContent = "Trwa test M48...";
+    document.getElementById("probeCountText").textContent = (currentLang === "en" ? "Samples completed: 0 / " : "Wykonane pomiary: 0 / ") + p;
+    document.getElementById("probeLastSampleText").textContent = currentLang === "en" ? "Running M48 test..." : "Trwa test M48...";
     document.getElementById("probeProgressBar").max = p;
     document.getElementById("probeProgressBar").value = 0;
     postAction("probe_test", {
@@ -5137,7 +6102,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
   window.runMpcAutotune = function () {
     const temp = Number(document.getElementById("mpcTuneTemp").value || 200);
-    if (temp > 260 && !confirm("Uwaga: temperatura " + temp + "°C przekracza limit PTFE (260°C). Kontynuować?")) return;
+    if (temp > 260 && !confirm(tr("js_confirm_mpc_ptfe", { temp: temp }))) return;
     postAction("mpc_autotune", { temp: temp });
   };
   window.applyMpc = function (saveEeprom) {
@@ -5153,8 +6118,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
   window.runPidAutotune = function () {
     const c = Number(document.getElementById("pidTuneCycles").value || 5);
-    document.getElementById("pidCycleText").textContent = "Cykl: 0 / " + c;
-    document.getElementById("pidLiveInfo").textContent = "Trwa nagrzewanie stołu...";
+    document.getElementById("pidCycleText").textContent = (currentLang === "en" ? "Cycle: 0 / " : "Cykl: 0 / ") + c;
+    document.getElementById("pidLiveInfo").textContent = tr("js_pid_heating");
     document.getElementById("pidProgressBar").max = c;
     document.getElementById("pidProgressBar").value = 0;
     postAction("pid_autotune", {
@@ -5178,17 +6143,17 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const temp = Number(document.getElementById("c104T").value);
     const ackPtfe = document.getElementById("c104ConfirmPtfe").checked;
     if (!Number.isFinite(temp) || temp < 200 || temp > 320) {
-      showBanner("Podaj limit C104 w zakresie 200..320°C.", "err");
+      showBanner(currentLang === "en" ? "Enter C104 limit within 200..320°C." : "Podaj limit C104 w zakresie 200..320°C.", "err");
       return;
     }
     if (temp > 260 && !ackPtfe) {
-      showBanner("Limit > 260°C jest niebezpieczny dla rurki PTFE — zaznacz potwierdzenie All-Metal.", "err");
+      showBanner(currentLang === "en" ? "Limit > 260°C is unsafe for PTFE tube — check All-Metal confirmation." : "Limit > 260°C jest niebezpieczny dla rurki PTFE — zaznacz potwierdzenie All-Metal.", "err");
       return;
     }
-    if (temp > 260 && !confirm("UWAGA PTFE: Ustawienie limitu hotendu C104 T" + Math.round(temp) + "°C (> 260°C) wymaga łącznika All-Metal. Kontynuować?")) {
+    if (temp > 260 && !confirm(tr("js_confirm_c104_ptfe", { temp: Math.round(temp) }))) {
       return;
     }
-    if (saveEeprom && !confirm("Zapisać nowy limit C104 T" + Math.round(temp) + "°C na stałe w EEPROM (M500)?")) {
+    if (saveEeprom && !confirm(tr("js_confirm_c104_eeprom", { temp: Math.round(temp) }))) {
       return;
     }
     postAction("apply_c104", {
@@ -5210,7 +6175,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     document.getElementById("c125Y").value = 221;
     document.getElementById("c125Z").value = 20;
     updateKinPreview();
-    showBanner("Wstawiono bazowe wymiary MRiscoC Ender 3 V2 (jeszcze nie wysłano na drukarkę).", "info");
+    showBanner(tr("js_kin_defaults_inserted"), "info");
   };
   window.exportC10AndSwitch = function () {
     switchTab("console");
@@ -5220,7 +6185,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const k = readKinForm();
     const err = validateKinClient(k);
     if (err) { showBanner(err, "err"); return; }
-    if (saveEeprom && !confirm("Zapisać limity kinematyczne C100–C102 trwale do EEPROM (M500)? Upewnij się, że masz najpierw kopię C10.")) {
+    if (saveEeprom && !confirm(tr("js_confirm_kin_eeprom"))) {
       return;
     }
     k.saveEeprom = !!saveEeprom;
@@ -5230,7 +6195,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const k = readKinForm();
     const err = validateKinClient(k);
     if (err) { showBanner(err, "err"); return; }
-    if (saveEeprom && !confirm("Zapisać punkt parkowania C125 trwale do EEPROM (M500)?")) {
+    if (saveEeprom && !confirm(tr("js_confirm_park_eeprom"))) {
       return;
     }
     k.saveEeprom = !!saveEeprom;
@@ -5250,7 +6215,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (preset && preset.colors) {
       lcdTheme = JSON.parse(JSON.stringify(preset.colors));
       renderLcdThemeEditor();
-      showBanner("Załadowano podgląd palety: " + (preset.name || key), "info");
+      const pName = (currentLang === "en" && preset.nameEn) ? preset.nameEn : (preset.name || key);
+      showBanner(tr("js_lcd_palette_loaded", { name: pName }), "info");
     }
   };
   window.saveLcdThemeConfig = function () { postAction("save_lcd_theme", { colors: lcdTheme }); };
@@ -5265,7 +6231,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     } else {
       try { document.execCommand("copy"); } catch (e) {}
     }
-    showBanner("Skopiowano skrypt C11 do schowka.", "ok");
+    showBanner(currentLang === "en" ? "Copied C11 script to clipboard." : "Skopiowano skrypt C11 do schowka.", "ok");
   };
   window.downloadC11 = function () {
     const txt = document.getElementById("c11Box").value;
@@ -5282,15 +6248,15 @@ PANEL_HTML = r"""<!DOCTYPE html>
     } else {
       try { document.execCommand("copy"); } catch (e) {}
     }
-    showBanner("Skopiowano skrypt C10 do schowka.", "ok");
+    showBanner(currentLang === "en" ? "Copied C10 script to clipboard." : "Skopiowano skrypt C10 do schowka.", "ok");
   };
   window.downloadC10 = function () {
     const txt = document.getElementById("c10Box").value;
-    if (!txt) { showBanner("Najpierw wygeneruj backup C10.", "err"); return; }
+    if (!txt) { showBanner(currentLang === "en" ? "Generate C10 backup first." : "Najpierw wygeneruj backup C10.", "err"); return; }
     openLocalTextSaveModal("backup_eeprom_c10.gco", txt);
   };
   window.confirmSaveEeprom = function () {
-    if (!confirm("Czy na pewno zapisać wszystkie bieżące nastawy RAM na stałe do pamięci EEPROM drukarki (M500)?")) return;
+    if (!confirm(tr("js_confirm_m500"))) return;
     postAction("save_eeprom");
   };
 
@@ -5327,12 +6293,12 @@ PANEL_HTML = r"""<!DOCTYPE html>
     sel.innerHTML = "";
     const optAll = document.createElement("option");
     optAll.value = "__all__";
-    optAll.textContent = "Wszystkie foldery (" + files.length + ")";
+    optAll.textContent = tr("opt_all_folders") + " (" + files.length + ")";
     sel.appendChild(optAll);
     if (hasRoot) {
       const optRoot = document.createElement("option");
       optRoot.value = "";
-      optRoot.textContent = "/ (Katalog główny)";
+      optRoot.textContent = tr("js_sd_root");
       sel.appendChild(optRoot);
     }
     Array.from(folders).sort().forEach(function (fld) {
@@ -5356,8 +6322,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (!tbody) return;
 
     if (!sdFilesData) {
-      countPill.textContent = "Pliki SD: --";
-      mediaPill.textContent = "Karta SD: --";
+      countPill.textContent = tr("js_sd_files_count", { n: "--" });
+      mediaPill.textContent = currentLang === "en" ? "SD Card: --" : "Karta SD: --";
       warnBox.style.display = "none";
       renderSdButtonsState();
       return;
@@ -5379,12 +6345,12 @@ PANEL_HTML = r"""<!DOCTYPE html>
       return true;
     });
 
-    countPill.textContent = "Pliki SD: " + filtered.length + (filtered.length !== files.length ? (" / " + files.length) : "");
-    mediaPill.textContent = sdFilesData.mediaPresent ? (sdFilesData.refreshing ? "Karta SD: Odświeżanie..." : "Karta SD: Gotowa") : "Karta SD: Brak / Błąd";
+    countPill.textContent = tr("js_sd_files_count", { n: filtered.length + (filtered.length !== files.length ? (" / " + files.length) : "") });
+    mediaPill.textContent = sdFilesData.mediaPresent ? (sdFilesData.refreshing ? tr("js_sd_media_refresh") : tr("js_sd_media_ready")) : tr("js_sd_media_err");
 
     const warns = [];
     if (sdFilesData.error) warns.push(String(sdFilesData.error));
-    if (sdFilesData.truncated) warns.push("Lista została przycięta do 256 plików (.gcode/.gco).");
+    if (sdFilesData.truncated) warns.push(tr("js_sd_truncated"));
     if (warns.length > 0) {
       warnBox.textContent = warns.join(" ");
       warnBox.style.display = "block";
@@ -5394,15 +6360,15 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
     tbody.innerHTML = "";
     if (filtered.length === 0) {
-      const tr = document.createElement("tr");
+      const trEl = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 5;
       td.className = "sub";
       td.textContent = files.length === 0
-        ? (sdFilesData.mediaPresent ? "Brak plików .gcode / .gco na karcie SD." : "Włóż kartę microSD do drukarki i kliknij Odśwież (M20 L).")
-        : "Brak plików pasujących do filtra.";
-      tr.appendChild(td);
-      tbody.appendChild(tr);
+        ? (sdFilesData.mediaPresent ? tr("js_sd_empty_media") : tr("js_sd_no_media"))
+        : tr("js_sd_no_match");
+      trEl.appendChild(td);
+      tbody.appendChild(trEl);
       renderSdButtonsState();
       return;
     }
@@ -5446,13 +6412,13 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       const printBtn = document.createElement("button");
       printBtn.setAttribute("data-sd-act", "1");
-      printBtn.textContent = "Drukuj";
+      printBtn.textContent = tr("js_btn_print");
       printBtn.onclick = function () { printSdFile(shortPath, longPath); };
 
       const delBtn = document.createElement("button");
       delBtn.setAttribute("data-sd-act", "1");
       delBtn.className = "danger";
-      delBtn.textContent = "Usuń";
+      delBtn.textContent = tr("js_btn_del");
       delBtn.onclick = function () { deleteSdFile(shortPath, longPath); };
 
       actWrap.appendChild(printBtn);
@@ -5476,7 +6442,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
 
   window.printSdFile = function (shortPath, longPath) {
-    if (!confirm("Uruchomić wydruk z karty SD?\n\nPlik: " + longPath + "\nŚcieżka 8.3 (M23/M24): " + shortPath)) {
+    if (!confirm(tr("js_confirm_sd_print", { longPath: longPath, shortPath: shortPath }))) {
       return;
     }
     sdActionBusy = true;
@@ -5485,7 +6451,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
 
   window.deleteSdFile = function (shortPath, longPath) {
-    if (!confirm("Czy na pewno TRWALE usunąć plik z karty SD drukarki (M30)?\n\nPlik: " + longPath + "\nŚcieżka 8.3: " + shortPath)) {
+    if (!confirm(tr("js_confirm_sd_delete", { longPath: longPath, shortPath: shortPath }))) {
       return;
     }
     sdActionBusy = true;
@@ -5494,7 +6460,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
   };
 
   window.cancelSdPrint = function () {
-    if (!confirm("Anulować bieżący wydruk z karty SD zalecaną przez MRiscoC komendą M524?")) {
+    if (!confirm(tr("js_confirm_sd_cancel"))) {
       return;
     }
     sdActionBusy = true;
@@ -5520,8 +6486,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (currentMesh) drawMeshHeatmap(currentMesh);
     if (lastProbeResult) drawProbeChart(lastProbeResult);
     drawTrammingCanvas(lastTramResult);
-    drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", "Uruchom M306 T...");
-    drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", "Uruchom M303 E-1...");
+    drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", tr("js_mpc_empty_short"));
+    drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", tr("js_pid_empty_short"));
     updateKinPreview();
     drawLcdPreviewCanvas();
   });
@@ -5546,25 +6512,25 @@ PANEL_HTML = r"""<!DOCTYPE html>
     }
 
     if (!st.connected) {
-      badge.textContent = "Drukarka Offline";
+      badge.textContent = tr("js_bft_offline");
       badge.className = "badge err";
-      if (sdBft) sdBft.textContent = "Transfer SD: Drukarka Offline";
+      if (sdBft) sdBft.textContent = tr("js_bft_sd_offline");
     } else if (!detected) {
-      badge.textContent = "BFT: Oczekiwanie na M115";
+      badge.textContent = tr("js_bft_wait_m115");
       badge.className = "badge warn";
-      if (sdBft) sdBft.textContent = "Transfer SD: Sprawdzanie M115...";
+      if (sdBft) sdBft.textContent = tr("js_bft_sd_checking");
     } else if (!supported) {
-      badge.textContent = "ASCII M28 (brak BFT w FW)";
+      badge.textContent = tr("js_bft_ascii_no_fw");
       badge.className = "badge warn";
-      if (sdBft) sdBft.textContent = "Transfer SD: ASCII M28 (brak BFT)";
+      if (sdBft) sdBft.textContent = currentLang === "en" ? "SD Transfer: ASCII M28 (no BFT)" : "Transfer SD: ASCII M28 (brak BFT)";
     } else if (enabled) {
-      badge.textContent = "BFT M28 B1: Aktywny";
+      badge.textContent = tr("js_bft_on");
       badge.className = "badge ok";
-      if (sdBft) sdBft.textContent = "Transfer SD: Binarny BFT (M28 B1)";
+      if (sdBft) sdBft.textContent = currentLang === "en" ? "SD Transfer: Binary BFT (M28 B1)" : "Transfer SD: Binarny BFT (M28 B1)";
     } else {
-      badge.textContent = "BFT: Wyłączony (ASCII M28)";
+      badge.textContent = tr("js_bft_off");
       badge.className = "badge warn";
-      if (sdBft) sdBft.textContent = "Transfer SD: Tryb ASCII (M28)";
+      if (sdBft) sdBft.textContent = currentLang === "en" ? "SD Transfer: ASCII Mode (M28)" : "Transfer SD: Tryb ASCII (M28)";
     }
 
     if (capsPill) {
@@ -5577,9 +6543,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
         const modeTxt = String(st.lastTransferMode || "ascii").toUpperCase();
         const kb = (Number(st.lastTransferBytes || 0) / 1024).toFixed(1);
         const kbps = Number(st.lastTransferKbps || 0).toFixed(2);
-        lastPill.textContent = "Ostatni transfer SD: " + modeTxt + " | " + kb + " KB @ " + kbps + " KB/s (Resend: " + (st.lastResendCount || 0) + ")";
+        lastPill.textContent = (currentLang === "en" ? "Last SD transfer: " : "Ostatni transfer SD: ") + modeTxt + " | " + kb + " KB @ " + kbps + " KB/s (Resend: " + (st.lastResendCount || 0) + ")";
       } else {
-        lastPill.textContent = "Ostatni transfer SD: brak";
+        lastPill.textContent = currentLang === "en" ? "Last SD transfer: none" : "Ostatni transfer SD: brak";
       }
     }
   }
@@ -5647,10 +6613,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
       document.getElementById("plMaxY").value = bVal;
       if (xVal !== "") document.getElementById("plGridX").value = xVal;
       if (yVal !== "") document.getElementById("plGridY").value = yVal;
-      showBanner("Skopiowano granice sondy C29 z M503 — kliknij „Zapisz konfigurację post-procesora”.", "ok");
+      showBanner(tr("js_c29_copied"), "ok");
     } else {
       postAction("load_m503", { withMesh: false });
-      showBanner("Brak wczytanych parametrów M503 — odpytuję drukarkę...", "info");
+      showBanner(tr("js_m503_fetching"), "info");
     }
   };
 
@@ -5658,10 +6624,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (!cliPostprocessCmd) return;
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(cliPostprocessCmd).then(function () {
-        showBanner("Skopiowano polecenie post-procesora CLI do schowka.", "ok");
+        showBanner(currentLang === "en" ? "Copied CLI post-processor command to clipboard." : "Skopiowano polecenie post-procesora CLI do schowka.", "ok");
       });
     } else {
-      showBanner("Polecenie CLI: " + cliPostprocessCmd, "info");
+      showBanner((currentLang === "en" ? "CLI Command: " : "Polecenie CLI: ") + cliPostprocessCmd, "info");
     }
   };
 
@@ -5682,16 +6648,16 @@ PANEL_HTML = r"""<!DOCTYPE html>
     }
     setGcodeActionButtonsEnabled(true);
     document.getElementById("gcodeMetaSummary").textContent =
-      "Wybrano plik: " + f.name + " (" + formatSdBytes(f.size) + ") — wczytywanie i analiza...";
+      tr("js_gcode_selected", { name: f.name, size: formatSdBytes(f.size) });
     runGcodePipelineAction("inspect");
   };
 
   window.runGcodePipelineAction = async function (action, startPrint) {
     if (!gcodeSelectedFile) {
-      showBanner("Najpierw wybierz plik .gcode.", "warn");
+      showBanner(tr("js_gcode_pick_first"), "warn");
       return;
     }
-    if (action === "upload_sd" && startPrint && !confirm("Wysłać sformatowany plik G-code na kartę SD i NATYCHMIAST rozpocząć wydruk?")) {
+    if (action === "upload_sd" && startPrint && !confirm(tr("js_confirm_upload_print"))) {
       return;
     }
     setGcodeActionButtonsEnabled(false);
@@ -5718,7 +6684,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
         startPrint: !!startPrint,
       });
     } catch (err) {
-      showBanner("Błąd odczytu pliku G-code: " + err, "err");
+      showBanner(tr("js_gcode_read_err", { err: err }), "err");
       setGcodeActionButtonsEnabled(true);
     }
   };
@@ -5736,25 +6702,37 @@ PANEL_HTML = r"""<!DOCTYPE html>
       img.src = rep.thumbnail.previewDataUrl;
       img.style.display = "block";
       ph.style.display = "none";
-      thumbPill.textContent =
-        "Miniatura: JPG " + rep.thumbnail.width + "x" + rep.thumbnail.height +
-        " (" + (rep.thumbnail.bytes / 1024).toFixed(1) + " KB / " +
-        (rep.thumbnail.b64Bytes || "--") + " B Base64)" +
-        (rep.thumbnail.within20Kb ? " [OK <= 25000 B Base64]" : " [ZA DUŻA > 25000 B Base64!]");
+      thumbPill.textContent = tr("js_thumb_pill", {
+        w: rep.thumbnail.width,
+        h: rep.thumbnail.height,
+        kb: (rep.thumbnail.bytes / 1024).toFixed(1),
+        b64: (rep.thumbnail.b64Bytes || "--"),
+        lim: rep.thumbnail.within20Kb ? tr("js_thumb_ok") : tr("js_thumb_too_big"),
+      });
     } else {
       img.style.display = "none";
       img.removeAttribute("src");
       ph.style.display = "block";
-      thumbPill.textContent = rep.hasPng ? "Miniatura: wykryto PNG (niekompatybilna z LCD!)" : "Miniatura: brak JPEG";
+      thumbPill.textContent = rep.hasPng ? tr("js_thumb_png") : tr("js_thumb_none");
     }
 
     const b = rep.bbox || {};
     const tStr = b.timeSeconds ? (Math.floor(b.timeSeconds / 60) + " min " + (b.timeSeconds % 60) + " s") : "--";
-    metaEl.innerHTML =
-      "Plik: <strong>" + (rep.fileName || "--") + "</strong> (" + formatSdBytes(rep.origBytes) + " &rarr; " + formatSdBytes(rep.finalBytes) + ")<br>" +
-      "Czas: <strong>" + tStr + "</strong> | Filament: <strong>" + Number(b.filamentMeters || 0).toFixed(2) + " m</strong> | Warstwa: <strong>" + Number(b.layerHeight || 0.2).toFixed(2) + " mm</strong><br>" +
-      "Obrys modelu: X [" + b.minx + ".." + b.maxx + "] Y [" + b.miny + ".." + b.maxy + "] Z [" + b.minz + ".." + b.maxz + "] mm<br>" +
-      "Start G-code (mesh): <strong>" + ((rep.mesh && rep.mesh.action) || "--") + "</strong>";
+    metaEl.innerHTML = tr("js_gcode_meta_tpl", {
+      name: (rep.fileName || "--"),
+      orig: formatSdBytes(rep.origBytes),
+      fin: formatSdBytes(rep.finalBytes),
+      t: tStr,
+      fil: Number(b.filamentMeters || 0).toFixed(2),
+      lh: Number(b.layerHeight || 0.2).toFixed(2),
+      minx: b.minx,
+      maxx: b.maxx,
+      miny: b.miny,
+      maxy: b.maxy,
+      minz: b.minz,
+      maxz: b.maxz,
+      act: ((rep.mesh && rep.mesh.action) || "--"),
+    });
     warnEl.textContent = (rep.warnings && rep.warnings.length > 0) ? rep.warnings.join(" | ") : "";
     renderPipelineReport(rep);
   }
@@ -5766,19 +6744,24 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (!sumEl || !preEl) return;
     const b = rep.bbox || {};
     const m = rep.mesh || {};
-    const th = rep.thumbnail ? ("JPG " + rep.thumbnail.width + "x" + rep.thumbnail.height + " (" + rep.thumbnail.bytes + " B)") : "brak JPEG";
-    sumEl.innerHTML =
-      "<strong>" + (rep.fileName || "model.gcode") + "</strong> (" + (rep.timestamp || "--") + ")<br>" +
-      "Zmieniono plik: <strong>" + (rep.modified ? "Tak" : "Nie") + "</strong> | Miniatura: <strong>" + th + "</strong><br>" +
-      "Obrys: X[" + b.minx + ".." + b.maxx + "] Y[" + b.miny + ".." + b.maxy + "] | Mesh: <strong>" + (m.meshMode || "none") + " (" + (m.action || "--") + ")</strong>";
+    const noJpg = currentLang === "en" ? "no JPEG" : "brak JPEG";
+    const th = rep.thumbnail ? ("JPG " + rep.thumbnail.width + "x" + rep.thumbnail.height + " (" + rep.thumbnail.bytes + " B)") : noJpg;
+    const modTxt = rep.modified ? (currentLang === "en" ? "Yes" : "Tak") : (currentLang === "en" ? "No" : "Nie");
+    sumEl.innerHTML = currentLang === "en"
+      ? ("<strong>" + (rep.fileName || "model.gcode") + "</strong> (" + (rep.timestamp || "--") + ")<br>" +
+         "File modified: <strong>" + modTxt + "</strong> | Thumbnail: <strong>" + th + "</strong><br>" +
+         "Bounds: X[" + b.minx + ".." + b.maxx + "] Y[" + b.miny + ".." + b.maxy + "] | Mesh: <strong>" + (m.meshMode || "none") + " (" + (m.action || "--") + ")</strong>")
+      : ("<strong>" + (rep.fileName || "model.gcode") + "</strong> (" + (rep.timestamp || "--") + ")<br>" +
+         "Zmieniono plik: <strong>" + modTxt + "</strong> | Miniatura: <strong>" + th + "</strong><br>" +
+         "Obrys: X[" + b.minx + ".." + b.maxx + "] Y[" + b.miny + ".." + b.maxy + "] | Mesh: <strong>" + (m.meshMode || "none") + " (" + (m.action || "--") + ")</strong>");
 
     const lines = [];
     if (m.insertedLines && m.insertedLines.length > 0) {
-      lines.push("Wstrzyknięte linie po G28:");
+      lines.push(tr("js_pl_injected"));
       m.insertedLines.forEach(function (l) { lines.push("  " + l); });
     }
     if (rep.warnings && rep.warnings.length > 0) {
-      lines.push("Ostrzeżenia:");
+      lines.push(tr("js_pl_warnings"));
       rep.warnings.forEach(function (w) { lines.push("  - " + w); });
     }
     if (lines.length > 0) {
@@ -5803,8 +6786,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (stEl) {
       stEl.style.color = "var(--muted)";
       stEl.textContent = msg.truncatedPreview
-        ? "Podgląd skrócony (początek i koniec) dla wydajności — zapis na dysk obejmuje 100% pliku."
-        : "Gotowy do zapisu na dysk. Wybierz ścieżkę lub kliknij „Zapisz .gcode na dysk”.";
+        ? tr("js_modal_trunc")
+        : tr("js_modal_ready");
     }
     const modal = document.getElementById("gcodePreviewModal");
     if (modal) modal.classList.add("open");
@@ -5844,7 +6827,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (pickBtn) pickBtn.disabled = true;
     if (stEl) {
       stEl.style.color = "var(--muted)";
-      stEl.textContent = "Otwieranie okna wyboru ścieżki macOS...";
+      stEl.textContent = tr("js_pick_opening");
     }
     postAction("pick_save_path", {
       currentPath: pathInp ? pathInp.value : "",
@@ -5856,11 +6839,11 @@ PANEL_HTML = r"""<!DOCTYPE html>
     const pathInp = document.getElementById("gcodeSavePathInput");
     const targetPath = pathInp ? pathInp.value.trim() : "";
     if (!targetPath) {
-      showBanner("Podaj docelową ścieżkę zapisu pliku .gcode.", "warn");
+      showBanner(tr("js_enter_save_path"), "warn");
       return;
     }
     if (!gcodeModalUploadId && !gcodeModalInlineText) {
-      showBanner("Brak bufora sformatowanego pliku — kliknij najpierw „Podgląd i zapisz .gcode”.", "err");
+      showBanner(tr("js_no_fmt_buf"), "err");
       return;
     }
     const stEl = document.getElementById("gcodeSaveStatus");
@@ -5868,7 +6851,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     if (btn) btn.disabled = true;
     if (stEl) {
       stEl.style.color = "var(--muted)";
-      stEl.textContent = "Zapisywanie pliku na dysk...";
+      stEl.textContent = currentLang === "en" ? "Saving file to disk..." : "Zapisywanie pliku na dysk...";
     }
     postAction("save_formatted_gcode", {
       uploadId: gcodeModalUploadId,
@@ -5887,6 +6870,17 @@ PANEL_HTML = r"""<!DOCTYPE html>
       if (!msg || typeof msg !== "object") return;
 
       if (msg.type === "config") {
+        if (msg.lang === "en" || msg.lang === "pl") {
+          const langChanged = (currentLang !== msg.lang);
+          currentLang = msg.lang;
+          if (langChanged) applyI18n();
+          else {
+            const btnPl = document.getElementById("langBtnPl");
+            const btnEn = document.getElementById("langBtnEn");
+            if (btnPl) btnPl.classList.toggle("active", currentLang === "pl");
+            if (btnEn) btnEn.classList.toggle("active", currentLang === "en");
+          }
+        }
         if (msg.host) document.getElementById("hostInput").value = msg.host;
         if (typeof msg.fallbackHost === "string") document.getElementById("fallbackHostInput").value = msg.fallbackHost;
         if (typeof msg.pollInterval === "number" && Number.isFinite(msg.pollInterval)) {
@@ -5922,8 +6916,8 @@ PANEL_HTML = r"""<!DOCTYPE html>
         const resEl = document.getElementById("tramResultText");
         const rBadge = document.getElementById("tramRangeBadge");
         if (!msg.ok) {
-          resEl.textContent = "Błąd: " + (msg.error || "");
-          rBadge.textContent = "Błąd";
+          resEl.textContent = tr("js_tram_err_pref", { err: (msg.error || "") });
+          rBadge.textContent = tr("js_tram_err");
           rBadge.className = "badge err";
           return;
         }
@@ -5937,21 +6931,21 @@ PANEL_HTML = r"""<!DOCTYPE html>
               : "--";
           });
           const rng = Number(msg.analysis.range || 0);
-          rBadge.textContent = "Rozstęp: " + rng.toFixed(3) + " mm";
+          rBadge.textContent = tr("js_tram_range", { rng: rng.toFixed(3) });
           rBadge.className = rng <= 0.05 ? "badge ok" : rng <= 0.15 ? "badge warn" : "badge err";
-          resEl.textContent = "Średnia Z: " + Number(msg.analysis.mean || 0).toFixed(3) + " mm | Zakres: " + rng.toFixed(3) + " mm. Wyreguluj pokrętła zgodnie ze schematem i powtórz pomiar.";
+          resEl.textContent = tr("js_tram_g30_done", { mean: Number(msg.analysis.mean || 0).toFixed(3), rng: rng.toFixed(3) });
         } else if (msg.mode === "c35") {
-          resEl.textContent = msg.message || "Sprawdź ekran LCD drukarki i naciśnij C108.";
+          resEl.textContent = msg.message || tr("js_tram_c35_msg");
         } else if (msg.g35) {
           if (!msg.g35.supported) {
-            resEl.textContent = "G35 nie jest aktywne w tym firmware — użyj „Pomiar 4 rogów + wizualizacja (G30)” lub LCD (C35).";
+            resEl.textContent = tr("js_tram_no_g35");
           } else {
             if (msg.analysis) drawTrammingCanvas(msg);
             const c = msg.g35.corners || {};
             ["BL", "BR", "FL", "FR"].forEach(function (k) {
               document.getElementById("tramVal" + k).textContent = (c[k] !== undefined) ? ((c[k] >= 0 ? "+" : "") + c[k].toFixed(3) + " mm") : "--";
             });
-            resEl.textContent = (msg.g35.turns || []).join(" | ") || "G35 zakończone.";
+            resEl.textContent = (msg.g35.turns || []).join(" | ") || tr("js_tram_g35_done");
           }
         }
         return;
@@ -5961,10 +6955,14 @@ PANEL_HTML = r"""<!DOCTYPE html>
         const wrap = document.getElementById("tiltDeltaWrap");
         wrap.style.display = "block";
         const b = msg.before, a = msg.after;
-        let txt = "Metoda: G29 " + (msg.jMode || "J");
+        let txt = (currentLang === "en" ? "Method: G29 " : "Metoda: G29 ") + (msg.jMode || "J");
         if (b && a && typeof b.meanZ === "number" && typeof a.meanZ === "number") {
-          txt += " | Średnia: " + b.meanZ.toFixed(3) + " → " + a.meanZ.toFixed(3) + " mm" +
-                 " | Rozstęp: " + b.rangeZ.toFixed(3) + " → " + a.rangeZ.toFixed(3) + " mm";
+          txt += tr("js_tilt_summary", {
+            bm: b.meanZ.toFixed(3),
+            am: a.meanZ.toFixed(3),
+            br: b.rangeZ.toFixed(3),
+            ar: a.rangeZ.toFixed(3),
+          });
         }
         document.getElementById("tiltDeltaSummary").textContent = txt;
         const dm = msg.deltaMatrix || [];
@@ -5989,7 +6987,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       if (msg.type === "probe_progress") {
         const done = Number(msg.done || 0), total = Number(msg.total || 0);
-        document.getElementById("probeCountText").textContent = "Wykonane pomiary: " + done + " / " + total;
+        document.getElementById("probeCountText").textContent = (currentLang === "en" ? "Samples completed: " : "Wykonane pomiary: ") + done + " / " + total;
         const pb = document.getElementById("probeProgressBar");
         pb.max = Math.max(1, total);
         pb.value = done;
@@ -5997,7 +6995,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
         if (Array.isArray(pRes.samples) && pRes.samples.length > 0) {
           const lastS = pRes.samples[pRes.samples.length - 1];
           document.getElementById("probeLastSampleText").textContent =
-            "Ostatnia próbka #" + lastS.index + ": " + lastS.z.toFixed(4) + " mm (śr. " + Number(pRes.mean || lastS.z).toFixed(4) + ")";
+            tr("js_probe_last", { idx: lastS.index, z: lastS.z.toFixed(4), mean: Number(pRes.mean || lastS.z).toFixed(4) });
           drawProbeChart(pRes);
         }
         return;
@@ -6006,23 +7004,23 @@ PANEL_HTML = r"""<!DOCTYPE html>
       if (msg.type === "probe_result") {
         const r = msg.result || {};
         const reqTotal = Number(r.totalRequested || r.sampleCount || 0);
-        document.getElementById("probeCountText").textContent = "Wykonane pomiary: " + (r.sampleCount ?? 0) + " / " + reqTotal;
+        document.getElementById("probeCountText").textContent = (currentLang === "en" ? "Samples completed: " : "Wykonane pomiary: ") + (r.sampleCount ?? 0) + " / " + reqTotal;
         const pb = document.getElementById("probeProgressBar");
         pb.max = Math.max(1, reqTotal);
         pb.value = Number(r.sampleCount || 0);
-        document.getElementById("probeLastSampleText").textContent = r.command || "M48 zakończony";
+        document.getElementById("probeLastSampleText").textContent = r.command || tr("js_probe_done_cmd");
 
         const qBadge = document.getElementById("probeQualityBadge");
-        qBadge.textContent = r.ratingLabel || "Zakończono";
+        qBadge.textContent = r.ratingLabel || tr("js_probe_done_lbl");
         qBadge.className = "badge " + (r.rating === "ok" ? "ok" : r.rating === "err" ? "err" : "warn");
         drawProbeChart(r);
         const row = document.getElementById("probeStatsRow");
         row.innerHTML = "";
         [
-          ["Próbki", (r.sampleCount ?? 0) + " / " + reqTotal],
-          ["Średnia", typeof r.mean === "number" ? r.mean.toFixed(4) + " mm" : "--"],
+          [tr("js_probe_stat_samples"), (r.sampleCount ?? 0) + " / " + reqTotal],
+          [tr("js_probe_stat_mean"), typeof r.mean === "number" ? r.mean.toFixed(4) + " mm" : "--"],
           ["Sigma σ", typeof r.sigma === "number" ? r.sigma.toFixed(5) + " mm" : "--"],
-          ["Rozstęp", typeof r.range === "number" ? r.range.toFixed(4) + " mm" : "--"],
+          [tr("js_probe_stat_range"), typeof r.range === "number" ? r.range.toFixed(4) + " mm" : "--"],
           ["Min / Max", (typeof r.min === "number" ? r.min.toFixed(3) : "--") + " / " + (typeof r.max === "number" ? r.max.toFixed(3) : "--")],
         ].forEach(function (kv) {
           const s = document.createElement("span");
@@ -6035,16 +7033,17 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       if (msg.type === "mpc_progress") {
         lastMpcStream = { points: msg.points || [] };
-        const tStr = typeof msg.lastTemp === "number" ? (" | Dysza: " + msg.lastTemp.toFixed(1) + " / " + msg.target + "°C (PWM " + (msg.lastPwm ?? 0) + "%)") : "";
-        document.getElementById("mpcPhaseText").textContent = (msg.phase || "Trwa MPC...") + tStr;
-        drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", "Zbieranie danych M306 T...");
+        const hotLbl = currentLang === "en" ? " | Hotend: " : " | Dysza: ";
+        const tStr = typeof msg.lastTemp === "number" ? (hotLbl + msg.lastTemp.toFixed(1) + " / " + msg.target + "°C (PWM " + (msg.lastPwm ?? 0) + "%)") : "";
+        document.getElementById("mpcPhaseText").textContent = (msg.phase || (currentLang === "en" ? "MPC running..." : "Trwa MPC...")) + tStr;
+        drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", currentLang === "en" ? "Collecting M306 T data..." : "Zbieranie danych M306 T...");
         return;
       }
 
       if (msg.type === "mpc_result") {
         lastMpcStream = { points: msg.points || [] };
-        document.getElementById("mpcPhaseText").textContent = msg.phase || "Kalibracja MPC zakończona";
-        drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", "Brak próbek temperatury z przebiegu M306 T.");
+        document.getElementById("mpcPhaseText").textContent = msg.phase || tr("js_mpc_done");
+        drawThermalTuneChart("mpcCanvas", lastMpcStream, "#fb923c", "#fdba74", tr("js_mpc_no_samples"));
         if (msg.after) {
           ["P", "C", "R", "A", "F", "H"].forEach(function (k) {
             if (msg.after[k] !== undefined) document.getElementById("mpc" + k).value = msg.after[k];
@@ -6057,25 +7056,25 @@ PANEL_HTML = r"""<!DOCTYPE html>
       if (msg.type === "pid_progress") {
         lastPidStream = { points: msg.points || [] };
         const doneC = Number(msg.cyclesDone || 0), totC = Number(msg.targetCycles || 5);
-        document.getElementById("pidCycleText").textContent = "Cykl: " + doneC + " / " + totC;
+        document.getElementById("pidCycleText").textContent = (currentLang === "en" ? "Cycle: " : "Cykl: ") + doneC + " / " + totC;
         const pb = document.getElementById("pidProgressBar");
         pb.max = Math.max(1, totC);
         pb.value = Math.min(totC, doneC);
-        const tInfo = typeof msg.lastTemp === "number" ? ("Stół: " + msg.lastTemp.toFixed(1) + " / " + msg.target + "°C | B@: " + (msg.lastPwm ?? 0) + "%") : (msg.phase || "");
+        const tInfo = typeof msg.lastTemp === "number" ? tr("js_pid_bed_live", { t: msg.lastTemp.toFixed(1), tgt: msg.target, pwm: (msg.lastPwm ?? 0) }) : (msg.phase || "");
         const osc = (typeof msg.oscMin === "number" && typeof msg.oscMax === "number") ? (" | Osc: " + msg.oscMin.toFixed(1) + "–" + msg.oscMax.toFixed(1) + "°C") : "";
         document.getElementById("pidLiveInfo").textContent = tInfo + osc;
-        drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", "Zbieranie danych M303 E-1...");
+        drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", currentLang === "en" ? "Collecting M303 E-1 data..." : "Zbieranie danych M303 E-1...");
         return;
       }
 
       if (msg.type === "pid_result") {
         lastPidStream = { points: msg.points || [] };
         const doneC = Number(msg.cyclesDone || 0), totC = Number(msg.targetCycles || 5);
-        document.getElementById("pidCycleText").textContent = "Cykl: " + doneC + " / " + totC;
+        document.getElementById("pidCycleText").textContent = (currentLang === "en" ? "Cycle: " : "Cykl: ") + doneC + " / " + totC;
         document.getElementById("pidProgressBar").max = Math.max(1, totC);
         document.getElementById("pidProgressBar").value = Math.min(totC, doneC);
-        document.getElementById("pidLiveInfo").textContent = msg.ok ? "Autotune Bed PID zakończony" : "Zakończono bez odczytu Kp/Ki/Kd";
-        drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", "Brak próbek temperatury z przebiegu M303.");
+        document.getElementById("pidLiveInfo").textContent = msg.ok ? tr("js_pid_done_ok") : tr("js_pid_done_fail");
+        drawThermalTuneChart("pidCanvas", lastPidStream, "#38bdf8", "#93c5fd", tr("js_pid_no_samples"));
         if (msg.after) {
           ["P", "I", "D"].forEach(function (k) {
             if (typeof msg.after[k] === "number") document.getElementById("pid" + k).value = msg.after[k].toFixed(2);
@@ -6148,11 +7147,11 @@ PANEL_HTML = r"""<!DOCTYPE html>
           pathInp.value = msg.path;
           if (stEl) {
             stEl.style.color = "var(--ok-fg)";
-            stEl.textContent = "Wybrano ścieżkę: " + msg.path + " — kliknij „Zapisz .gcode na dysk”.";
+            stEl.textContent = tr("js_path_picked", { path: msg.path });
           }
         } else if (stEl) {
           stEl.style.color = msg.cancelled ? "var(--muted)" : "var(--warn-fg)";
-          stEl.textContent = msg.cancelled ? "Anulowano wybór okna — wpisz ścieżkę ręcznie lub wybierz szybki folder." : (msg.error || "Nie udało się otworzyć okna dialogowego.");
+          stEl.textContent = msg.cancelled ? tr("js_path_cancelled") : (msg.error || tr("js_path_err"));
         }
         return;
       }
@@ -6164,10 +7163,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
         if (stEl) {
           if (msg.ok) {
             stEl.style.color = "var(--ok-fg)";
-            stEl.textContent = "Zapisano fizycznie na dysk: " + msg.path + " (" + formatSdBytes(msg.bytes || 0) + ")";
+            stEl.textContent = tr("js_saved_disk", { path: msg.path, size: formatSdBytes(msg.bytes || 0) });
           } else {
             stEl.style.color = "var(--err-fg)";
-            stEl.textContent = "Błąd zapisu: " + (msg.error || "nieznany błąd");
+            stEl.textContent = tr("js_save_err", { err: (msg.error || tr("js_unknown_err")) });
           }
         }
         return;
@@ -6203,11 +7202,11 @@ PANEL_HTML = r"""<!DOCTYPE html>
         if (msg.ok) {
           stEl.textContent = "OK: " + msg.command + " (" + (msg.durationMs || 0) + " ms)";
         } else {
-          stEl.textContent = "Błąd " + msg.command + ": " + (msg.error || msg.state || "niepowodzenie");
+          stEl.textContent = tr("js_exec_err", { cmd: msg.command, err: (msg.error || msg.state || tr("js_exec_fail")) });
           appendLogEntry({
             tsMs: 0,
             dir: "err",
-            text: "[" + msg.command + "] " + (msg.error || msg.state || "Błąd wykonania")
+            text: "[" + msg.command + "] " + (msg.error || msg.state || tr("js_exec_log_err"))
           });
         }
         return;
@@ -6260,6 +7259,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._host = DEFAULT_HOST
         self._fallback_host = DEFAULT_FALLBACK_HOST
         self._poll_interval = DEFAULT_POLL_INTERVAL
+        self._lang = DEFAULT_LANG
         self._console_last_seq = 0
         self._last_uptime_ms = -1
         self._presets: list[dict[str, Any]] = copy.deepcopy(DEFAULT_FILAMENT_PRESETS)
@@ -6286,6 +7286,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             "host": DEFAULT_HOST,
             "fallback_host": DEFAULT_FALLBACK_HOST,
             "poll_interval": DEFAULT_POLL_INTERVAL,
+            "lang": DEFAULT_LANG,
             "presets": copy.deepcopy(DEFAULT_FILAMENT_PRESETS),
             "lcd_theme": copy.deepcopy(DEFAULT_LCD_COLORS),
         }
@@ -6320,11 +7321,13 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         interval = max(1.0, min(10.0, interval))
         presets = sanitize_presets(cfg.get("presets"))
         lcd_theme = sanitize_lcd_theme(cfg.get("lcd_theme"))
+        lang = _normalize_lang(cfg.get("lang", DEFAULT_LANG))
 
         with self._state_lock:
             self._host = host
             self._fallback_host = fallback
             self._poll_interval = interval
+            self._lang = lang
             self._presets = presets
             self._lcd_theme = lcd_theme
             self._console_last_seq = 0
@@ -6332,6 +7335,17 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         self._client.set_hosts(host, fallback)
         _set_shared_hosts(host, fallback)
+        _set_shared_lang(lang)
+
+    def _get_lang(self) -> str:
+        with self._state_lock:
+            return self._lang
+
+    def _is_en(self) -> bool:
+        return self._get_lang() == "en"
+
+    def _tr(self, pl_text: str, en_text: str) -> str:
+        return en_text if self._is_en() else pl_text
 
     def _safe_post(self, payload: dict[str, Any]) -> None:
         try:
@@ -6361,6 +7375,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 host = self._host
                 fallback_host = self._fallback_host
                 poll_interval = self._poll_interval
+                lang = self._lang
                 presets = copy.deepcopy(self._presets)
                 lcd_theme = copy.deepcopy(self._lcd_theme)
                 history = list(self._temp_history)
@@ -6372,6 +7387,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "host": host,
                 "fallbackHost": fallback_host,
                 "pollInterval": poll_interval,
+                "lang": lang,
                 "presets": presets,
                 "lcdTheme": lcd_theme,
                 "lcdElements": LCD_ELEMENTS,
@@ -6407,6 +7423,10 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         if msg_type == "save_config":
             self._spawn_worker(self._handle_save_config, payload)
+            return
+
+        if msg_type == "set_lang":
+            self._spawn_worker(self._handle_set_lang, payload.get("lang"))
             return
 
         if msg_type == "preset":
@@ -6587,7 +7607,10 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
     ) -> tuple[bool, list[dict[str, Any]], str]:
         """Wykonuje sekwencje komend kalibracyjnych przez /api/bridge/exec pod blokada."""
         if not self._calib_lock.acquire(blocking=False):
-            return False, [], "Inna operacja kalibracji już trwa (poczekaj na zakończenie lub wyślij C108)."
+            return False, [], self._tr(
+                "Inna operacja kalibracji już trwa (poczekaj na zakończenie lub wyślij C108).",
+                "Another calibration operation is already running (wait for completion or send C108).",
+            )
 
         snaps: list[dict[str, Any]] = []
         try:
@@ -6598,7 +7621,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                     "type": "calib_busy",
                     "busy": True,
                     "task": task_name,
-                    "step": f"[{idx}/{total}] Wykonywanie: {cmd}",
+                    "step": self._tr(f"[{idx}/{total}] Wykonywanie: {cmd}", f"[{idx}/{total}] Executing: {cmd}"),
                 })
                 cb = (lambda snap, c=cmd: on_step_progress(c, snap)) if on_step_progress else None
                 snap = self._client.exec_command(
@@ -6609,7 +7632,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 )
                 snaps.append(snap)
                 if not snap.get("ok", False):
-                    err = str(snap.get("error") or snap.get("state") or "Błąd komendy")
+                    err = str(snap.get("error") or snap.get("state") or self._tr("Błąd komendy", "Command error"))
                     return False, snaps, f"{cmd}: {err}"
             return True, snaps, ""
         except (BridgeHttpError, BridgeConnectionError) as exc:
@@ -6618,6 +7641,28 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._calib_lock.release()
             self._safe_post({"type": "calib_busy", "busy": False, "task": task_name, "step": ""})
             self._wake_event.set()
+
+    def _handle_set_lang(self, raw_lang: Any) -> None:
+        lang = _normalize_lang(raw_lang)
+        cfg = _load_cfg_dict(self, self.get_default_config())
+        cfg["lang"] = lang
+        ok = self.save_config(json.dumps(cfg))
+        with self._state_lock:
+            self._lang = lang
+        _set_shared_lang(lang)
+        self._safe_post({"type": "config", "lang": lang})
+        if ok:
+            self._safe_post({
+                "type": "notice",
+                "level": "ok",
+                "text": "Language switched to English." if lang == "en" else "Zmieniono język na polski.",
+            })
+        else:
+            self._safe_post({
+                "type": "notice",
+                "level": "err",
+                "text": "Failed to save language preference." if lang == "en" else "Nie udało się zapisać wyboru języka.",
+            })
 
     def _handle_save_config(self, raw_payload: dict[str, Any] | str) -> None:
         if isinstance(raw_payload, str):
@@ -6632,12 +7677,14 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "notice",
                 "level": "err",
-                "text": "Nieprawidłowy adres hosta HTTP.",
+                "text": self._tr("Nieprawidłowy adres hosta HTTP.", "Invalid HTTP host address."),
             })
             return
 
         cfg = _load_cfg_dict(self, self.get_default_config())
         cfg["host"] = new_host
+        if "lang" in payload and payload.get("lang") is not None:
+            cfg["lang"] = _normalize_lang(payload.get("lang"))
 
         if "fallbackHost" in payload:
             raw_fb = str(payload.get("fallbackHost", "")).strip()
@@ -6647,7 +7694,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                     self._safe_post({
                         "type": "notice",
                         "level": "err",
-                        "text": "Nieprawidłowy adres fallback HTTP.",
+                        "text": self._tr("Nieprawidłowy adres fallback HTTP.", "Invalid fallback HTTP address."),
                     })
                     return
                 cfg["fallback_host"] = new_fb
@@ -6663,7 +7710,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 self._safe_post({
                     "type": "notice",
                     "level": "err",
-                    "text": "Nieprawidłowy interwał odświeżania (dozwolone 1..10 s).",
+                    "text": self._tr("Nieprawidłowy interwał odświeżania (dozwolone 1..10 s).", "Invalid refresh interval (allowed 1..10 s)."),
                 })
                 return
             cfg["poll_interval"] = max(1.0, min(10.0, iv))
@@ -6674,24 +7721,29 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             eff_host = self._host
             eff_fb = self._fallback_host
             eff_iv = self._poll_interval
+            eff_lang = self._lang
             eff_presets = copy.deepcopy(self._presets)
         self._safe_post({
             "type": "config",
             "host": eff_host,
             "fallbackHost": eff_fb,
             "pollInterval": eff_iv,
+            "lang": eff_lang,
             "presets": eff_presets,
         })
         self._safe_post({"type": "console", "reset": True, "entries": []})
         if ok:
-            fb_info = eff_fb or "wyłączony"
+            fb_info = eff_fb or self._tr("wyłączony", "disabled")
             self._safe_post({
                 "type": "notice",
                 "level": "ok",
-                "text": f"Zapisano konfigurację: {eff_host} (fallback: {fb_info}, co {eff_iv:g} s)",
+                "text": self._tr(
+                    f"Zapisano konfigurację: {eff_host} (fallback: {fb_info}, co {eff_iv:g} s)",
+                    f"Configuration saved: {eff_host} (fallback: {fb_info}, every {eff_iv:g} s)",
+                ),
             })
         else:
-            self._safe_post({"type": "notice", "level": "err", "text": "Nie udało się zapisać konfiguracji na dysk."})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr("Nie udało się zapisać konfiguracji na dysk.", "Failed to save configuration to disk.")})
         self._wake_event.set()
 
     def _handle_save_presets(self, raw_presets: Any) -> None:
@@ -6705,7 +7757,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({
             "type": "notice",
             "level": "ok" if ok else "err",
-            "text": "Zapisano własne presety filamentów." if ok else "Nie udało się zapisać presetów na dysk.",
+            "text": self._tr("Zapisano własne presety filamentów.", "Custom filament presets saved.") if ok else self._tr("Nie udało się zapisać presetów na dysk.", "Failed to save presets to disk."),
         })
 
     def _handle_reset_presets(self) -> None:
@@ -6716,7 +7768,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         with self._state_lock:
             self._presets = defaults
         self._safe_post({"type": "config", "presets": copy.deepcopy(defaults)})
-        self._safe_post({"type": "notice", "level": "info", "text": "Przywrócono domyślne presety filamentów."})
+        self._safe_post({"type": "notice", "level": "info", "text": self._tr("Przywrócono domyślne presety filamentów.", "Default filament presets restored.")})
 
     def _handle_preset(self, preset_key: str) -> None:
         key_l = preset_key.strip().lower()
@@ -6736,7 +7788,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "notice",
                 "level": "ok",
-                "text": f"Ustawiono preset {label}",
+                "text": self._tr(f"Ustawiono preset {label}", f"Preset {label} applied"),
                 "logToConsole": True,
             })
             self._wake_event.set()
@@ -6744,7 +7796,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "notice",
                 "level": "err",
-                "text": f"Błąd presetu {label}: {exc}",
+                "text": self._tr(f"Błąd presetu {label}: {exc}", f"Preset {label} error: {exc}"),
                 "logToConsole": True,
             })
 
@@ -6765,12 +7817,12 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "notice",
                 "level": "err",
-                "text": f"Nie udało się ustawić temperatury: {exc}",
+                "text": self._tr(f"Nie udało się ustawić temperatury: {exc}", f"Failed to set temperature: {exc}"),
                 "logToConsole": True,
             })
 
     def _handle_exec(self, raw_cmd: str) -> None:
-        valid, cmd, err_msg = normalize_gcode_command(raw_cmd)
+        valid, cmd, err_msg = normalize_gcode_command(raw_cmd, lang=self._get_lang())
         if not valid:
             self._safe_post({
                 "type": "exec_result",
@@ -6821,9 +7873,9 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         steps: list[tuple[str, float, int]] = [("M503", 20.0, 20000)]
         if with_mesh:
             steps.append(("M420 V", 20.0, 20000))
-        ok, snaps, err = self._run_calib_steps("Odczyt konfiguracji M503", steps)
+        ok, snaps, err = self._run_calib_steps(self._tr("Odczyt konfiguracji M503", "Reading M503 configuration"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd odczytu M503: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd odczytu M503: {err}", f"M503 read error: {err}")})
             return
         m503_parsed = parse_m503_output(str(snaps[0].get("output", "")))
         with self._state_lock:
@@ -6835,19 +7887,19 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 with self._state_lock:
                     self._last_mesh = mesh
                 self._safe_post({"type": "mesh_data", "mesh": mesh, "source": "m420v"})
-        self._safe_post({"type": "notice", "level": "ok", "text": "Pobrano aktywne nastawy z M503."})
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr("Pobrano aktywne nastawy z M503.", "Active settings fetched from M503.")})
 
     def _handle_load_mesh(self) -> None:
-        ok, snaps, err = self._run_calib_steps("Odczyt siatki M420 V", [("M420 V", 20.0, 20000)])
+        ok, snaps, err = self._run_calib_steps(self._tr("Odczyt siatki M420 V", "Reading M420 V mesh"), [("M420 V", 20.0, 20000)])
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd M420 V: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd M420 V: {err}", f"M420 V error: {err}")})
             return
         mesh = parse_m420v_output(str(snaps[0].get("output", "")))
         if mesh["rows"] > 0:
             with self._state_lock:
                 self._last_mesh = mesh
         self._safe_post({"type": "mesh_data", "mesh": mesh, "source": "m420v"})
-        self._safe_post({"type": "notice", "level": "ok", "text": "Odświeżono mapę topografii siatki (M420 V)."})
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr("Odświeżono mapę topografii siatki (M420 V).", "Bed mesh topography map refreshed (M420 V).")})
 
     def _build_c29_command(self, payload: dict[str, Any]) -> str:
         L = int(round(float(payload.get("L", 26))))
@@ -6871,16 +7923,16 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         if save_eeprom:
             steps.append(("M500", 20.0, 20000))
         steps.append(("M503", 20.0, 20000))
-        ok, snaps, err = self._run_calib_steps("Zapis marginesów C29", steps)
+        ok, snaps, err = self._run_calib_steps(self._tr("Zapis marginesów C29", "Saving C29 margins"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd C29: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd C29: {err}", f"C29 error: {err}")})
             return
         parsed = parse_m503_output(str(snaps[-1].get("output", "")))
         with self._state_lock:
             self._last_m503 = parsed
         self._safe_post({"type": "m503_data", "data": parsed})
-        where = "i zapisano w EEPROM (M500)" if save_eeprom else "w pamięci RAM (bez M500)"
-        self._safe_post({"type": "notice", "level": "ok", "text": f"Ustawiono {c29_cmd} {where}."})
+        where = self._tr("i zapisano w EEPROM (M500)", "and saved to EEPROM (M500)") if save_eeprom else self._tr("w pamięci RAM (bez M500)", "in RAM (without M500)")
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Ustawiono {c29_cmd} {where}.", f"Set {c29_cmd} {where}.")})
 
     def _handle_tramming_run(self, payload: dict[str, Any]) -> None:
         mode = str(payload.get("mode", "g30")).lower()
@@ -6926,7 +7978,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             ok, snaps, err = self._run_calib_steps("Bed Tramming 4x G30", steps)
             if not ok:
                 self._safe_post({"type": "tramming_result", "ok": False, "mode": "g30", "error": err})
-                self._safe_post({"type": "notice", "level": "err", "text": f"Błąd pomiaru 4 rogów G30: {err}"})
+                self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd pomiaru 4 rogów G30: {err}", f"4-corner G30 measurement error: {err}")})
                 return
 
             g30_snaps = snaps[-4:]
@@ -6936,7 +7988,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 if parsed is not None:
                     corners[cname] = parsed["z"]
 
-            analysis = compute_tramming_analysis(corners)
+            analysis = compute_tramming_analysis(corners, lang=self._get_lang())
             self._safe_post({
                 "type": "tramming_result",
                 "ok": analysis["ok"],
@@ -6949,13 +8001,19 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 self._safe_post({
                     "type": "notice",
                     "level": "ok" if analysis["range"] <= 0.05 else "info",
-                    "text": f"Pomiar 4 rogów G30 zakończony! Rozstęp: {analysis['range']:.3f} mm.",
+                    "text": self._tr(
+                        f"Pomiar 4 rogów G30 zakończony! Rozstęp: {analysis['range']:.3f} mm.",
+                        f"4-corner G30 measurement complete! Range: {analysis['range']:.3f} mm.",
+                    ),
                 })
             else:
                 self._safe_post({
                     "type": "notice",
                     "level": "err",
-                    "text": "G30 zakończony, ale nie odczytano wartości Bed X/Y/Z z odpowiedzi Marlina.",
+                    "text": self._tr(
+                        "G30 zakończony, ale nie odczytano wartości Bed X/Y/Z z odpowiedzi Marlina.",
+                        "G30 finished, but no Bed X/Y/Z values were found in Marlin response.",
+                    ),
                 })
             return
 
@@ -6970,19 +8028,22 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         ok, snaps, err = self._run_calib_steps(f"Bed Tramming ({cmd})", steps)
         if not ok:
             self._safe_post({"type": "tramming_result", "ok": False, "mode": mode, "error": err})
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd {cmd}: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd {cmd}: {err}", f"{cmd} error: {err}")})
             return
 
         last_out = str(snaps[-1].get("output", ""))
         if mode == "g35":
             g35 = parse_g35_output(last_out)
-            analysis = compute_tramming_analysis(g35["corners"]) if g35["corners"] else None
+            analysis = compute_tramming_analysis(g35["corners"], lang=self._get_lang()) if g35["corners"] else None
             self._safe_post({"type": "tramming_result", "ok": True, "mode": "g35", "g35": g35, "analysis": analysis})
             if not g35["supported"]:
                 self._safe_post({
                     "type": "notice",
                     "level": "info",
-                    "text": "Firmware nie ma G35 — użyj „Pomiar 4 rogów G30 (z wizualizacją)” lub kreatora LCD C35.",
+                    "text": self._tr(
+                        "Firmware nie ma G35 — użyj „Pomiar 4 rogów G30 (z wizualizacją)” lub kreatora LCD C35.",
+                        "Firmware does not support G35 — use \"Measure 4 corners + visual (G30)\" or LCD wizard C35.",
+                    ),
                 })
         else:
             self._safe_post({
@@ -6990,12 +8051,18 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "ok": True,
                 "mode": "c35",
                 "raw": last_out,
-                "message": "Kreator C35 zakończył pomiar 4 rogów — odczytaj wartości na ekranie LCD i kliknij C108 po regulacji (lub użyj G30 dla wykresu w pluginie).",
+                "message": self._tr(
+                    "Kreator C35 zakończył pomiar 4 rogów — odczytaj wartości na ekranie LCD i kliknij C108 po regulacji (lub użyj G30 dla wykresu w pluginie).",
+                    "C35 wizard finished 4-corner probing — read values on the LCD and click C108 after adjusting (or use G30 for in-plugin chart).",
+                ),
             })
             self._safe_post({
                 "type": "notice",
                 "level": "ok",
-                "text": "C35 uruchomione: sprawdź odchylenia na LCD drukarki, a po regulacji naciśnij C108.",
+                "text": self._tr(
+                    "C35 uruchomione: sprawdź odchylenia na LCD drukarki, a po regulacji naciśnij C108.",
+                    "C35 started: check corner deviations on the printer LCD, then press C108 after adjusting.",
+                ),
             })
 
     def _handle_build_mesh(self, payload: dict[str, Any]) -> None:
@@ -7029,9 +8096,9 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
             last_ln = lines[-1] if lines else cmd
             if cmd.startswith(("M190", "G29 P1")):
-                th = parse_thermal_stream(out, heater="bed", target_default=float(bed_t))
+                th = parse_thermal_stream(out, heater="bed", target_default=float(bed_t), lang=self._get_lang())
                 if th["lastTemp"] is not None:
-                    detail = f"{cmd}: Stół {th['lastTemp']:.1f} / {bed_t}°C"
+                    detail = self._tr(f"{cmd}: Stół {th['lastTemp']:.1f} / {bed_t}°C", f"{cmd}: Bed {th['lastTemp']:.1f} / {bed_t}°C")
                 else:
                     detail = f"{cmd}: {last_ln[:70]}"
                 self._safe_post({"type": "calib_busy", "busy": True, "task": "Auto Build Mesh", "step": detail})
@@ -7039,20 +8106,23 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         ok, snaps, err = self._run_calib_steps("Auto Build Mesh (G29 P1)", steps, on_step_progress=on_mesh_prog)
         if not ok:
-            self._safe_post({"type": "mesh_progress", "text": f"Błąd: {err}"})
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd budowania siatki: {err}"})
+            self._safe_post({"type": "mesh_progress", "text": self._tr(f"Błąd: {err}", f"Error: {err}")})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd budowania siatki: {err}", f"Mesh build error: {err}")})
             return
 
         mesh = parse_m420v_output(str(snaps[-1].get("output", "")))
         if mesh["rows"] > 0:
             with self._state_lock:
                 self._last_mesh = mesh
-        self._safe_post({"type": "mesh_progress", "text": f"Gotowe ({mesh['probedCount']}/{mesh['totalCount']} pkt)"})
+        self._safe_post({"type": "mesh_progress", "text": self._tr(f"Gotowe ({mesh['probedCount']}/{mesh['totalCount']} pkt)", f"Done ({mesh['probedCount']}/{mesh['totalCount']} pts)")})
         self._safe_post({"type": "mesh_data", "mesh": mesh, "source": "build"})
         self._safe_post({
             "type": "notice",
             "level": "ok",
-            "text": "Nowa siatka UBL gotowa w RAM! Wybierz slot i zapisz do EEPROM (G29 S + M500) jeśli chcesz ją zachować.",
+            "text": self._tr(
+                "Nowa siatka UBL gotowa w RAM! Wybierz slot i zapisz do EEPROM (G29 S + M500) jeśli chcesz ją zachować.",
+                "New UBL mesh ready in RAM! Select a slot and save to EEPROM (G29 S + M500) if you want to keep it.",
+            ),
         })
 
     def _handle_save_mesh_slot(self, payload: dict[str, Any]) -> None:
@@ -7062,9 +8132,9 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         if run_m500:
             steps.append(("M500", 20.0, 20000))
         steps.append(("M420 V", 20.0, 20000))
-        ok, snaps, err = self._run_calib_steps(f"Zapis siatki do slotu {slot}", steps)
+        ok, snaps, err = self._run_calib_steps(self._tr(f"Zapis siatki do slotu {slot}", f"Saving mesh to slot {slot}"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd zapisu siatki (G29 S{slot}): {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd zapisu siatki (G29 S{slot}): {err}", f"Mesh save error (G29 S{slot}): {err}")})
             return
         mesh = parse_m420v_output(str(snaps[-1].get("output", "")))
         if mesh["rows"] > 0:
@@ -7075,23 +8145,26 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({
             "type": "notice",
             "level": "ok",
-            "text": f"Zapisano aktywną siatkę do slotu EEPROM {slot} (G29 S{slot}{extra}).",
+            "text": self._tr(
+                f"Zapisano aktywną siatkę do slotu EEPROM {slot} (G29 S{slot}{extra}).",
+                f"Active mesh saved to EEPROM slot {slot} (G29 S{slot}{extra}).",
+            ),
         })
 
     def _handle_set_leveling(self, payload: dict[str, Any]) -> None:
         enabled = bool(payload.get("enabled", True))
         fade_z = max(0.0, min(50.0, float(payload.get("fadeZ", 10.0))))
         cmd = f"M420 S1 Z{fade_z:.2f}" if enabled else "M420 S0"
-        ok, snaps, err = self._run_calib_steps("Przełączenie M420", [(cmd, 20.0, 15000), ("M420 V", 20.0, 20000)])
+        ok, snaps, err = self._run_calib_steps(self._tr("Przełączenie M420", "Toggling M420"), [(cmd, 20.0, 15000), ("M420 V", 20.0, 20000)])
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd {cmd}: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd {cmd}: {err}", f"{cmd} error: {err}")})
             return
         mesh = parse_m420v_output(str(snaps[-1].get("output", "")))
         if mesh["rows"] > 0:
             with self._state_lock:
                 self._last_mesh = mesh
         self._safe_post({"type": "mesh_data", "mesh": mesh, "source": "toggle"})
-        self._safe_post({"type": "notice", "level": "ok", "text": f"Wykonano {cmd} (RAM)."})
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Wykonano {cmd} (RAM).", f"Executed {cmd} (RAM).")})
 
     def _handle_tilt_mesh(self, payload: dict[str, Any]) -> None:
         slot = payload.get("slot")
@@ -7116,7 +8189,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         ok, snaps, err = self._run_calib_steps(f"Tilt Mesh (G29 {j_mode})", steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd Tilt Mesh: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd Tilt Mesh: {err}", f"Tilt Mesh error: {err}")})
             return
 
         before_mesh = None
@@ -7151,7 +8224,10 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({
             "type": "notice",
             "level": "ok",
-            "text": f"Tilt Mesh (G29 {j_mode}) wykonany w RAM! Zapisz do slotu EEPROM jeśli wynik jest poprawny.",
+            "text": self._tr(
+                f"Tilt Mesh (G29 {j_mode}) wykonany w RAM! Zapisz do slotu EEPROM jeśli wynik jest poprawny.",
+                f"Tilt Mesh (G29 {j_mode}) completed in RAM! Save to an EEPROM slot if the result looks good.",
+            ),
         })
 
     def _handle_probe_test(self, payload: dict[str, Any]) -> None:
@@ -7196,7 +8272,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         def on_probe_prog(cmd: str, snap: dict[str, Any]) -> None:
             if not cmd.startswith("M48"):
                 return
-            partial = parse_m48_output(str(snap.get("output", "")))
+            partial = parse_m48_output(str(snap.get("output", "")), lang=self._get_lang())
             self._safe_post({
                 "type": "probe_progress",
                 "done": partial["sampleCount"],
@@ -7204,24 +8280,24 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "partial": partial,
             })
 
-        ok, snaps, err = self._run_calib_steps(f"Test sondy ({m48_cmd})", steps, on_step_progress=on_probe_prog)
+        ok, snaps, err = self._run_calib_steps(self._tr(f"Test sondy ({m48_cmd})", f"Probe test ({m48_cmd})"), steps, on_step_progress=on_probe_prog)
         if not ok:
             if swapped_hs:
                 try:
                     self._client.send_command("M401 S1")
                 except Exception:
                     pass
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd M48: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd M48: {err}", f"M48 error: {err}")})
             return
 
-        res = parse_m48_output(str(snaps[m48_step_pos].get("output", "")))
+        res = parse_m48_output(str(snaps[m48_step_pos].get("output", "")), lang=self._get_lang())
         res["command"] = m48_cmd
         res["totalRequested"] = p_cnt
         self._safe_post({"type": "probe_result", "result": res})
         self._safe_post({
             "type": "notice",
             "level": "ok" if res["rating"] != "err" else "err",
-            "text": f"M48 zakończony ({res['sampleCount']}/{p_cnt}): {res['ratingLabel']}",
+            "text": self._tr(f"M48 zakończony ({res['sampleCount']}/{p_cnt}): {res['ratingLabel']}", f"M48 finished ({res['sampleCount']}/{p_cnt}): {res['ratingLabel']}"),
         })
 
     def _handle_apply_probe_offset(self, payload: dict[str, Any]) -> None:
@@ -7256,16 +8332,16 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             steps.append(("M500", 20.0, 20000))
         steps.append(("M503", 20.0, 20000))
 
-        ok, snaps, err = self._run_calib_steps("Zapis offsetu sondy M851/C851", steps)
+        ok, snaps, err = self._run_calib_steps(self._tr("Zapis offsetu sondy M851/C851", "Saving probe offset M851/C851"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd M851/C851: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd M851/C851: {err}", f"M851/C851 error: {err}")})
             return
         parsed = parse_m503_output(str(snaps[-1].get("output", "")))
         with self._state_lock:
             self._last_m503 = parsed
         self._safe_post({"type": "m503_data", "data": parsed})
-        where = "i zapisano do EEPROM (M500)" if save_eeprom else "w pamięci RAM (bez M500)"
-        self._safe_post({"type": "notice", "level": "ok", "text": f"Zastosowano M851/C851 {where}."})
+        where = self._tr("i zapisano do EEPROM (M500)", "and saved to EEPROM (M500)") if save_eeprom else self._tr("w pamięci RAM (bez M500)", "in RAM (without M500)")
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Zastosowano M851/C851 {where}.", f"Applied M851/C851 {where}.")})
 
     def _handle_mpc_autotune(self, payload: dict[str, Any]) -> None:
         temp = max(150, min(275, int(round(float(payload.get("temp", 200))))))
@@ -7275,7 +8351,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         def on_mpc_prog(step_cmd: str, snap: dict[str, Any]) -> None:
             if not step_cmd.startswith("M306 T"):
                 return
-            st = parse_thermal_stream(str(snap.get("output", "")), heater="hotend", target_default=float(temp))
+            st = parse_thermal_stream(str(snap.get("output", "")), heater="hotend", target_default=float(temp), lang=self._get_lang())
             self._safe_post({
                 "type": "mpc_progress",
                 "target": temp,
@@ -7287,12 +8363,12 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         ok, snaps, err = self._run_calib_steps(f"Autotune MPC ({cmd})", steps, on_step_progress=on_mpc_prog)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd M306 T: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd M306 T: {err}", f"M306 T error: {err}")})
             return
         before = parse_m503_output(str(snaps[0].get("output", "")))["m306"]
         raw_mpc = str(snaps[1].get("output", ""))
         tuned_raw = parse_m306_result(raw_mpc)
-        stream = parse_thermal_stream(raw_mpc, heater="hotend", target_default=float(temp))
+        stream = parse_thermal_stream(raw_mpc, heater="hotend", target_default=float(temp), lang=self._get_lang())
         after = parse_m503_output(str(snaps[2].get("output", "")))["m306"]
         if tuned_raw["ok"]:
             after.update(tuned_raw["params"])
@@ -7310,7 +8386,10 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({
             "type": "notice",
             "level": "ok",
-            "text": "Autotune MPC (M306 T) zakończony w RAM! Porównaj wyniki i zdecyduj czy zapisać w EEPROM (M500).",
+            "text": self._tr(
+                "Autotune MPC (M306 T) zakończony w RAM! Porównaj wyniki i zdecyduj czy zapisać w EEPROM (M500).",
+                "MPC Autotune (M306 T) finished in RAM! Compare results and decide whether to save to EEPROM (M500).",
+            ),
         })
 
     def _handle_mpc_apply(self, payload: dict[str, Any]) -> None:
@@ -7325,16 +8404,16 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         if save_eeprom:
             steps.append(("M500", 20.0, 20000))
         steps.append(("M503", 20.0, 20000))
-        ok, snaps, err = self._run_calib_steps("Zastosowanie MPC M306", steps)
+        ok, snaps, err = self._run_calib_steps(self._tr("Zastosowanie MPC M306", "Applying MPC M306"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd M306: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd M306: {err}", f"M306 error: {err}")})
             return
         parsed = parse_m503_output(str(snaps[-1].get("output", "")))
         with self._state_lock:
             self._last_m503 = parsed
         self._safe_post({"type": "m503_data", "data": parsed})
-        where = "i zapisano do EEPROM (M500)" if save_eeprom else "w pamięci RAM (bez M500)"
-        self._safe_post({"type": "notice", "level": "ok", "text": f"Parametry MPC ustawione {where}."})
+        where = self._tr("i zapisano do EEPROM (M500)", "and saved to EEPROM (M500)") if save_eeprom else self._tr("w pamięci RAM (bez M500)", "in RAM (without M500)")
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Parametry MPC ustawione {where}.", f"MPC parameters set {where}.")})
 
     def _handle_pid_autotune(self, payload: dict[str, Any]) -> None:
         temp = max(35, min(105, int(round(float(payload.get("temp", 60))))))
@@ -7345,7 +8424,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         def on_pid_prog(step_cmd: str, snap: dict[str, Any]) -> None:
             if not step_cmd.startswith("M303"):
                 return
-            st = parse_thermal_stream(str(snap.get("output", "")), heater="bed", target_default=float(temp))
+            st = parse_thermal_stream(str(snap.get("output", "")), heater="bed", target_default=float(temp), lang=self._get_lang())
             self._safe_post({
                 "type": "pid_progress",
                 "target": temp,
@@ -7361,12 +8440,12 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         ok, snaps, err = self._run_calib_steps(f"Autotune Bed PID ({cmd})", steps, on_step_progress=on_pid_prog)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd M303: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd M303: {err}", f"M303 error: {err}")})
             return
         before = parse_m503_output(str(snaps[0].get("output", "")))["m304"]
         raw_pid = str(snaps[1].get("output", ""))
         tuned = parse_m303_result(raw_pid)
-        stream = parse_thermal_stream(raw_pid, heater="bed", target_default=float(temp))
+        stream = parse_thermal_stream(raw_pid, heater="bed", target_default=float(temp), lang=self._get_lang())
         self._safe_post({
             "type": "pid_result",
             "ok": tuned["ok"],
@@ -7382,13 +8461,19 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "notice",
                 "level": "ok",
-                "text": "Autotune Bed PID zakończony! Sprawdź nowe Kp/Ki/Kd i zastosuj (M304) + opcjonalnie M500.",
+                "text": self._tr(
+                    "Autotune Bed PID zakończony! Sprawdź nowe Kp/Ki/Kd i zastosuj (M304) + opcjonalnie M500.",
+                    "Bed PID Autotune finished! Review the new Kp/Ki/Kd and apply (M304) + optionally M500.",
+                ),
             })
         else:
             self._safe_post({
                 "type": "notice",
                 "level": "err",
-                "text": "M303 zakończony, ale nie znaleziono wynikowych Kp/Ki/Kd w odpowiedzi — sprawdź log.",
+                "text": self._tr(
+                    "M303 zakończony, ale nie znaleziono wynikowych Kp/Ki/Kd w odpowiedzi — sprawdź log.",
+                    "M303 finished, but resulting Kp/Ki/Kd were not found in the response — check console log.",
+                ),
             })
 
     def _handle_pid_apply(self, payload: dict[str, Any]) -> None:
@@ -7401,16 +8486,16 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         if save_eeprom:
             steps.append(("M500", 20.0, 20000))
         steps.append(("M503", 20.0, 20000))
-        ok, snaps, err = self._run_calib_steps("Zastosowanie Bed PID M304", steps)
+        ok, snaps, err = self._run_calib_steps(self._tr("Zastosowanie Bed PID M304", "Applying Bed PID M304"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd M304: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd M304: {err}", f"M304 error: {err}")})
             return
         parsed = parse_m503_output(str(snaps[-1].get("output", "")))
         with self._state_lock:
             self._last_m503 = parsed
         self._safe_post({"type": "m503_data", "data": parsed})
-        where = "i zapisano do EEPROM (M500)" if save_eeprom else "w pamięci RAM (bez M500)"
-        self._safe_post({"type": "notice", "level": "ok", "text": f"Parametry Bed PID ({cmd}) ustawione {where}."})
+        where = self._tr("i zapisano do EEPROM (M500)", "and saved to EEPROM (M500)") if save_eeprom else self._tr("w pamięci RAM (bez M500)", "in RAM (without M500)")
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Parametry Bed PID ({cmd}) ustawione {where}.", f"Bed PID parameters ({cmd}) set {where}.")})
 
     def _apply_steps_and_refresh_m503(
         self,
@@ -7433,7 +8518,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         with self._state_lock:
             self._last_m503 = parsed
         self._safe_post({"type": "m503_data", "data": parsed})
-        where = "i zapisano w EEPROM (M500)" if save_eeprom else "w pamięci RAM (bez M500)"
+        where = self._tr("i zapisano w EEPROM (M500)", "and saved to EEPROM (M500)") if save_eeprom else self._tr("w pamięci RAM (bez M500)", "in RAM (without M500)")
         self._safe_post({"type": "notice", "level": "ok", "text": f"{ok_label} {where}."})
         return True
 
@@ -7458,7 +8543,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
     def _handle_apply_kinematics(self, payload: dict[str, Any]) -> None:
         merged = self._merged_kinematics_payload(payload)
-        valid, clean, err = validate_kinematics_config(merged, require_park=False)
+        valid, clean, err = validate_kinematics_config(merged, require_park=False, lang=self._get_lang())
         if not valid:
             self._safe_post({"type": "notice", "level": "err", "text": err})
             return
@@ -7469,31 +8554,34 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             (clean["c102Cmd"], 20.0, 15000),
         ]
         self._apply_steps_and_refresh_m503(
-            "Zapis kinematyki C100–C102",
+            self._tr("Zapis kinematyki C100–C102", "Saving kinematics C100–C102"),
             steps,
             save_eeprom,
-            f"Ustawiono granice ({clean['c100Cmd']}, {clean['c101Cmd']}, {clean['c102Cmd']})",
-            "Błąd zapisu kinematyki C100–C102",
+            self._tr(
+                f"Ustawiono granice ({clean['c100Cmd']}, {clean['c101Cmd']}, {clean['c102Cmd']})",
+                f"Limits set ({clean['c100Cmd']}, {clean['c101Cmd']}, {clean['c102Cmd']})",
+            ),
+            self._tr("Błąd zapisu kinematyki C100–C102", "Kinematics C100–C102 save error"),
         )
 
     def _handle_apply_park(self, payload: dict[str, Any]) -> None:
         merged = self._merged_kinematics_payload(payload)
-        valid, clean, err = validate_kinematics_config(merged, require_park=True)
+        valid, clean, err = validate_kinematics_config(merged, require_park=True, lang=self._get_lang())
         if not valid:
             self._safe_post({"type": "notice", "level": "err", "text": err})
             return
         save_eeprom = bool(merged.get("saveEeprom", False))
         self._apply_steps_and_refresh_m503(
-            "Zapis parkowania C125",
+            self._tr("Zapis parkowania C125", "Saving park position C125"),
             [(clean["c125Cmd"], 20.0, 15000)],
             save_eeprom,
-            f"Ustawiono punkt parkowania ({clean['c125Cmd']})",
-            "Błąd zapisu parkowania C125",
+            self._tr(f"Ustawiono punkt parkowania ({clean['c125Cmd']})", f"Park position set ({clean['c125Cmd']})"),
+            self._tr("Błąd zapisu parkowania C125", "Park C125 save error"),
         )
 
     def _handle_test_park(self, payload: dict[str, Any]) -> None:
         merged = self._merged_kinematics_payload(payload)
-        valid, clean, err = validate_kinematics_config(merged, require_park=True)
+        valid, clean, err = validate_kinematics_config(merged, require_park=True, lang=self._get_lang())
         if not valid:
             self._safe_post({"type": "notice", "level": "err", "text": err})
             return
@@ -7507,9 +8595,9 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             steps.append(("G28", 190.0, 180000))
         steps.append(("G27 P2", 65.0, 60000))
 
-        ok, snaps, step_err = self._run_calib_steps("Test parkowania (G27 P2)", steps)
+        ok, snaps, step_err = self._run_calib_steps(self._tr("Test parkowania (G27 P2)", "Park test (G27 P2)"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd testu parkowania G27 P2: {step_err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd testu parkowania G27 P2: {step_err}", f"Park test G27 P2 error: {step_err}")})
             return
 
         park_out = str(snaps[-1].get("output", ""))
@@ -7517,48 +8605,54 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "notice",
                 "level": "err",
-                "text": "G27 P2 odrzucone przez Marlina („Head cannot be parked”) — wykonaj najpierw bazowanie G28.",
+                "text": self._tr(
+                    "G27 P2 odrzucone przez Marlina („Head cannot be parked”) — wykonaj najpierw bazowanie G28.",
+                    "G27 P2 rejected by Marlin (\"Head cannot be parked\") — run G28 homing first.",
+                ),
             })
             return
 
         self._safe_post({
             "type": "notice",
             "level": "ok",
-            "text": f"Test parkowania G27 P2 zakończony pomyślnie (cel: {clean['c125Cmd']}).",
+            "text": self._tr(
+                f"Test parkowania G27 P2 zakończony pomyślnie (cel: {clean['c125Cmd']}).",
+                f"Park test G27 P2 succeeded (target: {clean['c125Cmd']}).",
+            ),
         })
 
     def _handle_apply_c104(self, payload: dict[str, Any]) -> None:
         temp_raw = payload.get("T")
         allow_above = bool(payload.get("allowAbovePtfe", False))
         save_eeprom = bool(payload.get("saveEeprom", False))
-        ok_t, temp, err = validate_c104_temp(temp_raw, allow_above_ptfe=allow_above)
+        ok_t, temp, err = validate_c104_temp(temp_raw, allow_above_ptfe=allow_above, lang=self._get_lang())
         if not ok_t:
             self._safe_post({"type": "notice", "level": "err", "text": err})
             return
         cmd = f"C104 U1 T{temp}"
         self._apply_steps_and_refresh_m503(
-            "Ustawienie limitu hotendu C104",
+            self._tr("Ustawienie limitu hotendu C104", "Setting hotend limit C104"),
             [(cmd, 20.0, 15000)],
             save_eeprom,
-            f"Ustawiono limit hotendu {cmd}",
-            "Błąd ustawiania limitu C104",
+            self._tr(f"Ustawiono limit hotendu {cmd}", f"Hotend limit set {cmd}"),
+            self._tr("Błąd ustawiania limitu C104", "C104 limit error"),
         )
 
     def _handle_save_eeprom(self) -> None:
-        ok, snaps, err = self._run_calib_steps("Zapis EEPROM (M500)", [("M500", 20.0, 20000), ("M503", 20.0, 20000)])
+        ok, snaps, err = self._run_calib_steps(self._tr("Zapis EEPROM (M500)", "Saving EEPROM (M500)"), [("M500", 20.0, 20000), ("M503", 20.0, 20000)])
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd zapisu EEPROM M500: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd zapisu EEPROM M500: {err}", f"EEPROM M500 save error: {err}")})
             return
         parsed = parse_m503_output(str(snaps[-1].get("output", "")))
         with self._state_lock:
             self._last_m503 = parsed
         self._safe_post({"type": "m503_data", "data": parsed})
-        self._safe_post({"type": "notice", "level": "ok", "text": "Wszystkie bieżące parametry zapisane trwale w EEPROM (M500)!"})
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr("Wszystkie bieżące parametry zapisane trwale w EEPROM (M500)!", "All current parameters permanently saved to EEPROM (M500)!")})
 
     def _handle_export_c10(self) -> None:
-        ok, snaps, err = self._run_calib_steps("Generowanie backupu C10", [("M503", 20.0, 20000)])
+        ok, snaps, err = self._run_calib_steps(self._tr("Generowanie backupu C10", "Generating C10 backup"), [("M503", 20.0, 20000)])
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd generowania C10 z M503: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd generowania C10 z M503: {err}", f"C10 generation error from M503: {err}")})
             return
         raw_m503 = str(snaps[0].get("output", ""))
         parsed = parse_m503_output(raw_m503)
@@ -7567,7 +8661,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({"type": "m503_data", "data": parsed})
         c10_txt = build_c10_backup_gcode(raw_m503)
         self._safe_post({"type": "c10_backup", "text": c10_txt})
-        self._safe_post({"type": "notice", "level": "ok", "text": "Wygenerowano skrypt backupowy C10 (.gco) z bieżących nastaw M503."})
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr("Wygenerowano skrypt backupowy C10 (.gco) z bieżących nastaw M503.", "Generated C10 backup script (.gco) from current M503 settings.")})
 
     def _handle_save_lcd_theme(self, payload: dict[str, Any]) -> None:
         clean = sanitize_lcd_theme(payload.get("colors"))
@@ -7580,7 +8674,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({
             "type": "notice",
             "level": "ok" if ok else "err",
-            "text": "Zapisano własny motyw LCD w konfiguracji pluginu OrcaSlicer." if ok else "Nie udało się zapisać motywu na dysk.",
+            "text": self._tr("Zapisano własny motyw LCD w konfiguracji pluginu OrcaSlicer.", "Custom LCD theme saved in OrcaSlicer plugin config.") if ok else self._tr("Nie udało się zapisać motywu na dysk.", "Failed to save theme to disk."),
         })
 
     def _handle_apply_lcd_theme(self, payload: dict[str, Any]) -> None:
@@ -7601,20 +8695,20 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         if save_eeprom:
             steps.append(("M500", 20.0, 20000))
 
-        ok, _, err = self._run_calib_steps("Wgrywanie motywu LCD (C11)", steps)
+        ok, _, err = self._run_calib_steps(self._tr("Wgrywanie motywu LCD (C11)", "Uploading LCD theme (C11)"), steps)
         if not ok:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd ustawiania kolorów LCD: {err}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd ustawiania kolorów LCD: {err}", f"LCD color update error: {err}")})
             return
-        where = "i zapisano w EEPROM (M500)" if save_eeprom else "(podgląd na żywo w RAM — kliknij Zapisz EEPROM jeśli zostawiasz)"
+        where = self._tr("i zapisano w EEPROM (M500)", "and saved to EEPROM (M500)") if save_eeprom else self._tr("(podgląd na żywo w RAM — kliknij Zapisz EEPROM jeśli zostawiasz)", "(live RAM preview — click Save EEPROM to keep)")
         self._safe_post({"type": "config", "lcdTheme": copy.deepcopy(clean)})
-        self._safe_post({"type": "notice", "level": "ok", "text": f"Motyw kolorów C11 zastosowany na LCD {where}."})
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Motyw kolorów C11 zastosowany na LCD {where}.", f"C11 color theme applied on LCD {where}.")})
 
     def _handle_export_c11(self, payload: dict[str, Any]) -> None:
         clean = sanitize_lcd_theme(payload.get("colors"))
         inc_save = bool(payload.get("includeSave", False))
         txt = build_c11_theme_gcode(clean, include_save=inc_save)
         self._safe_post({"type": "c11_export", "text": txt})
-        self._safe_post({"type": "notice", "level": "ok", "text": "Wygenerowano skrypt motywu C11 (.gcode / .gco)."})
+        self._safe_post({"type": "notice", "level": "ok", "text": self._tr("Wygenerowano skrypt motywu C11 (.gcode / .gco).", "Generated C11 theme script (.gcode / .gco).")})
 
     def _handle_set_filter_temp(self, filter_temp: bool) -> None:
         try:
@@ -7625,7 +8719,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             self._safe_post({
                 "type": "notice",
                 "level": "err",
-                "text": f"Błąd zmiany filtra M105: {exc}",
+                "text": self._tr(f"Błąd zmiany filtra M105: {exc}", f"M105 filter update error: {exc}"),
             })
 
     def _handle_load_sd_files(self, refresh: bool = False, notify_errors: bool = True) -> None:
@@ -7640,14 +8734,14 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 self._safe_post({
                     "type": "notice",
                     "level": "err",
-                    "text": f"Błąd odczytu listy SD: {exc}",
+                    "text": self._tr(f"Błąd odczytu listy SD: {exc}", f"SD file list read error: {exc}"),
                 })
 
     def _run_sd_action(self, label: str, fn: Callable[[], dict[str, Any]], ok_msg: str, refresh_after: bool = False) -> None:
         try:
             snap = fn()
             if not snap.get("ok", False):
-                err = str(snap.get("error") or snap.get("output") or snap.get("state") or "Błąd operacji SD")
+                err = str(snap.get("error") or snap.get("output") or snap.get("state") or self._tr("Błąd operacji SD", "SD operation error"))
                 self._safe_post({"type": "sd_action_done"})
                 self._safe_post({"type": "notice", "level": "err", "text": f"{label}: {err}", "logToConsole": True})
                 return
@@ -7664,26 +8758,26 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
     def _handle_sd_print(self, path: str, long_path: str = "") -> None:
         disp = long_path or path
         self._run_sd_action(
-            "Start druku SD",
+            self._tr("Start druku SD", "Start SD print"),
             lambda: self._client.print_sd_file(path),
-            f"Uruchomiono wydruk z karty SD: {disp}",
+            self._tr(f"Uruchomiono wydruk z karty SD: {disp}", f"Started print from SD card: {disp}"),
             refresh_after=False,
         )
 
     def _handle_sd_cancel(self) -> None:
         self._run_sd_action(
-            "Anulowanie druku (M524)",
+            self._tr("Anulowanie druku (M524)", "Cancel print (M524)"),
             self._client.cancel_sd_print,
-            "Wysłano bezpieczne anulowanie druku z karty SD (M524).",
+            self._tr("Wysłano bezpieczne anulowanie druku z karty SD (M524).", "Sent safe SD print cancel (M524)."),
             refresh_after=False,
         )
 
     def _handle_sd_delete(self, path: str, long_path: str = "") -> None:
         disp = long_path or path
         self._run_sd_action(
-            "Usuwanie pliku SD (M30)",
+            self._tr("Usuwanie pliku SD (M30)", "Delete SD file (M30)"),
             lambda: self._client.delete_sd_file(path),
-            f"Usunięto plik z karty SD: {disp}",
+            self._tr(f"Usunięto plik z karty SD: {disp}", f"Deleted file from SD card: {disp}"),
             refresh_after=True,
         )
 
@@ -7691,11 +8785,11 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         try:
             res = self._client.set_bft_enabled(enabled)
             self._safe_post({"type": "bft_updated", "status": res})
-            state_lbl = "włączony (M28 B1)" if res.get("bftEnabled", enabled) else "wyłączony (ASCII M28)"
-            self._safe_post({"type": "notice", "level": "ok", "text": f"Tryb binarny BFT został {state_lbl}."})
+            state_lbl = self._tr("włączony (M28 B1)", "enabled (M28 B1)") if res.get("bftEnabled", enabled) else self._tr("wyłączony (ASCII M28)", "disabled (ASCII M28)")
+            self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Tryb binarny BFT został {state_lbl}.", f"Binary BFT mode {state_lbl}.")})
             self._wake_event.set()
         except (BridgeHttpError, BridgeConnectionError) as exc:
-            self._safe_post({"type": "notice", "level": "err", "text": f"Błąd zmiany trybu BFT: {exc}"})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd zmiany trybu BFT: {exc}", f"BFT mode change error: {exc}")})
 
     def _handle_save_pipeline_config(self, raw_cfg: Any) -> None:
         prev = _get_shared_pipeline_config()
@@ -7714,7 +8808,10 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
         self._safe_post({
             "type": "notice",
             "level": "ok",
-            "text": f"Zapisano konfigurację SlicingPipeline (mesh={clean['mesh_mode']}, format_thumbnails={clean['format_thumbnails']}).",
+            "text": self._tr(
+                f"Zapisano konfigurację SlicingPipeline (mesh={clean['mesh_mode']}, format_thumbnails={clean['format_thumbnails']}).",
+                f"SlicingPipeline config saved (mesh={clean['mesh_mode']}, format_thumbnails={clean['format_thumbnails']}).",
+            ),
         })
 
     def _handle_gcode_chunk(self, payload: dict[str, Any]) -> None:
@@ -7756,7 +8853,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         if raw_text is None:
             self._safe_post({"type": "sd_action_done"})
-            self._safe_post({"type": "notice", "level": "err", "text": "Nie udało się złożyć bufora pliku G-code."})
+            self._safe_post({"type": "notice", "level": "err", "text": self._tr("Nie udało się złożyć bufora pliku G-code.", "Failed to reassemble G-code file buffer.")})
             return
 
         cfg = _get_shared_pipeline_config()
@@ -7817,14 +8914,20 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 content_bytes = formatted_text.encode("utf-8")
                 self._client.upload_sd_file(report["fileName"], content_bytes, start_print=start_print)
                 msg = (
-                    f"Wysłano {report['fileName']} ({len(content_bytes)} B) na kartę SD i uruchomiono druk."
+                    self._tr(
+                        f"Wysłano {report['fileName']} ({len(content_bytes)} B) na kartę SD i uruchomiono druk.",
+                        f"Uploaded {report['fileName']} ({len(content_bytes)} B) to SD card and started printing.",
+                    )
                     if start_print
-                    else f"Wysłano {report['fileName']} ({len(content_bytes)} B) na kartę SD."
+                    else self._tr(
+                        f"Wysłano {report['fileName']} ({len(content_bytes)} B) na kartę SD.",
+                        f"Uploaded {report['fileName']} ({len(content_bytes)} B) to SD card.",
+                    )
                 )
                 self._safe_post({"type": "notice", "level": "ok", "text": msg, "logToConsole": True})
                 self._wake_event.set()
             except (BridgeHttpError, BridgeConnectionError) as exc:
-                self._safe_post({"type": "notice", "level": "err", "text": f"Błąd wysyłki G-code na SD: {exc}", "logToConsole": True})
+                self._safe_post({"type": "notice", "level": "err", "text": self._tr(f"Błąd wysyłki G-code na SD: {exc}", f"SD G-code upload error: {exc}"), "logToConsole": True})
             finally:
                 self._safe_post({"type": "sd_action_done"})
 
@@ -7839,11 +8942,12 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
             if not os.path.isdir(cur_dir):
                 cur_dir = os.path.expanduser("~")
 
+        prompt_txt = self._tr("Wybierz miejsce zapisu sformatowanego pliku .gcode:", "Choose save location for formatted .gcode file:")
         script = (
             "on run argv\n"
             "  set defName to item 1 of argv\n"
             "  set defDir to POSIX file (item 2 of argv)\n"
-            '  set chosenFile to choose file name with prompt "Wybierz miejsce zapisu sformatowanego pliku .gcode:" default name defName default location defDir\n'
+            f'  set chosenFile to choose file name with prompt "{prompt_txt}" default name defName default location defDir\n'
             "  return POSIX path of chosenFile\n"
             "end run\n"
         )
@@ -7868,21 +8972,24 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 "type": "gcode_save_path_picked",
                 "ok": False,
                 "cancelled": False,
-                "error": stderr_txt or f"osascript zwrócił kod {proc.returncode}",
+                "error": stderr_txt or self._tr(f"osascript zwrócił kod {proc.returncode}", f"osascript returned code {proc.returncode}"),
             })
         except Exception as exc:
             self._safe_post({
                 "type": "gcode_save_path_picked",
                 "ok": False,
                 "cancelled": False,
-                "error": f"Okno systemowe niedostępne ({exc}) — wpisz ścieżkę ręcznie lub użyj przycisków folderów.",
+                "error": self._tr(
+                    f"Okno systemowe niedostępne ({exc}) — wpisz ścieżkę ręcznie lub użyj przycisków folderów.",
+                    f"System dialog unavailable ({exc}) — enter path manually or use quick folder buttons.",
+                ),
             })
 
     def _handle_save_formatted_gcode(self, payload: dict[str, Any]) -> None:
         uid = str(payload.get("uploadId", "")).strip()
         raw_path = str(payload.get("targetPath", "")).strip()
         if not raw_path:
-            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": "Ścieżka docelowa jest pusta."})
+            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": self._tr("Ścieżka docelowa jest pusta.", "Target path is empty.")})
             return
 
         formatted_text: str | None = None
@@ -7901,7 +9008,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                         formatted_text = str(res["gcode"] if res["gcode"] is not None else raw_text)
 
         if formatted_text is None:
-            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": "Brak bufora sformatowanego pliku."})
+            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": self._tr("Brak bufora sformatowanego pliku.", "Formatted file buffer is missing.")})
             return
 
         target_path = os.path.realpath(os.path.expanduser(raw_path))
@@ -7913,7 +9020,7 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
 
         parent = os.path.dirname(target_path)
         if not parent or not os.path.isdir(parent):
-            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": f"Folder docelowy nie istnieje: {parent}"})
+            self._safe_post({"type": "gcode_saved_result", "ok": False, "error": self._tr(f"Folder docelowy nie istnieje: {parent}", f"Target directory does not exist: {parent}")})
             return
 
         try:
@@ -7921,9 +9028,9 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                 fh.write(formatted_text)
             saved_bytes = len(formatted_text.encode("utf-8"))
             self._safe_post({"type": "gcode_saved_result", "ok": True, "path": target_path, "bytes": saved_bytes})
-            self._safe_post({"type": "notice", "level": "ok", "text": f"Zapisano plik G-code: {target_path} ({saved_bytes} B)."})
+            self._safe_post({"type": "notice", "level": "ok", "text": self._tr(f"Zapisano plik G-code: {target_path} ({saved_bytes} B).", f"Saved G-code file: {target_path} ({saved_bytes} B).")})
         except Exception as exc:
-            err_msg = f"Nie udało się zapisać {target_path}: {exc}"
+            err_msg = self._tr(f"Nie udało się zapisać {target_path}: {exc}", f"Failed to save {target_path}: {exc}")
             self._safe_post({"type": "gcode_saved_result", "ok": False, "error": err_msg})
             self._safe_post({"type": "notice", "level": "err", "text": err_msg})
 
@@ -8067,42 +9174,51 @@ class MRiscoCDismissScriptCapability(ScriptPluginCapabilityBase):
         host = shared_host if (not cfg_host or cfg_host == DEFAULT_HOST) else cfg_host
         fallback = normalize_host_url(str(cfg.get("fallback_host", shared_fb)))
 
+        lang = _get_shared_lang()
         client = BridgeHttpClient(host, fallback)
         try:
             st = client.get_status()
             if not st.get("connected", False):
                 return orca.ExecutionResult.failure(
                     orca.PluginResult.RecoverableError,
-                    "Drukarka offline (USB niepodłączone)",
-                    f"Mostek {client.get_effective_host()} odpowiada (FW {st.get('fwVersion', '?')}), ale zasilacz 24V drukarki lub port USB OTG nie jest aktywny.",
+                    _tr_str(lang, "Drukarka offline (USB niepodłączone)", "Printer offline (USB disconnected)"),
+                    _tr_str(
+                        lang,
+                        f"Mostek {client.get_effective_host()} odpowiada (FW {st.get('fwVersion', '?')}), ale zasilacz 24V drukarki lub port USB OTG nie jest aktywny.",
+                        f"Bridge {client.get_effective_host()} is reachable (FW {st.get('fwVersion', '?')}), but the printer 24V PSU or USB OTG port is inactive.",
+                    ),
                 )
             if st.get("sdBusy", False):
                 return orca.ExecutionResult.failure(
                     orca.PluginResult.RecoverableError,
-                    "Trwa transfer pliku na kartę SD",
-                    "Komenda C108 została wstrzymana (409 Conflict) do zakończenia zapisu SD.",
+                    _tr_str(lang, "Trwa transfer pliku na kartę SD", "SD card file transfer in progress"),
+                    _tr_str(
+                        lang,
+                        "Komenda C108 została wstrzymana (409 Conflict) do zakończenia zapisu SD.",
+                        "C108 command paused (409 Conflict) until SD write completes.",
+                    ),
                 )
 
             snap = client.exec_command("C108", timeout_s=15.0)
             if not snap.get("ok", False):
                 return orca.ExecutionResult.failure(
                     orca.PluginResult.RecoverableError,
-                    "Błąd wykonania C108",
-                    str(snap.get("error") or snap.get("output") or "Nieznany błąd"),
+                    _tr_str(lang, "Błąd wykonania C108", "C108 execution error"),
+                    str(snap.get("error") or snap.get("output") or _tr_str(lang, "Nieznany błąd", "Unknown error")),
                 )
 
             t_hot = float(st.get("hotendActual", 0.0))
             t_bed = float(st.get("bedActual", 0.0))
             detail = (
                 f"Host: {client.get_effective_host()} | FW: {st.get('fwVersion', '?')} | "
-                f"Dysza: {t_hot:.1f}°C | Stół: {t_bed:.1f}°C | "
+                f"{_tr_str(lang, 'Dysza', 'Hotend')}: {t_hot:.1f}°C | {_tr_str(lang, 'Stół', 'Bed')}: {t_bed:.1f}°C | "
                 f"C108 OK ({snap.get('durationMs', 0)} ms)"
             )
-            return orca.ExecutionResult.success("MRiscoC C108 OK — drukarka gotowa", detail)
+            return orca.ExecutionResult.success(_tr_str(lang, "MRiscoC C108 OK — drukarka gotowa", "MRiscoC C108 OK — printer ready"), detail)
         except (BridgeHttpError, BridgeConnectionError) as exc:
             return orca.ExecutionResult.failure(
                 orca.PluginResult.RecoverableError,
-                "Błąd komunikacji z mostkiem ESP32-S3",
+                _tr_str(lang, "Błąd komunikacji z mostkiem ESP32-S3", "ESP32-S3 bridge communication error"),
                 str(exc),
             )
 
