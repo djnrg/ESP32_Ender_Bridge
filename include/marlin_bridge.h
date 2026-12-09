@@ -166,7 +166,7 @@ public:
     UploadInitStatus beginHttpUpload(const String& filename, size_t expectedSize, bool startPrintAfter);
     bool writeHttpUploadChunk(const uint8_t* data, size_t len);
     bool finishHttpUpload();
-    void abortHttpUpload();
+    void abortHttpUpload(const char* reason = nullptr);
 
     BridgeUploadState getUploadState() const;
     BridgeSpoolSource getActiveSpoolSource() const;

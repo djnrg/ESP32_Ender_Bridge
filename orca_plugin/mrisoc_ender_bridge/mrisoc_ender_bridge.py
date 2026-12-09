@@ -2047,9 +2047,14 @@ class BridgeHttpClient:
         candidates = self._candidate_hosts()
         last_net_err: Exception | None = None
 
+        is_large_upload = body is not None and len(body) > 65536
         for idx, base in enumerate(candidates):
             has_next = idx + 1 < len(candidates)
-            req_timeout = min(timeout, 3.5) if (has_next and base.endswith(".local")) else timeout
+            req_timeout = (
+                min(timeout, 3.5)
+                if (has_next and base.endswith(".local") and not is_large_upload)
+                else timeout
+            )
             req = urllib.request.Request(f"{base}{path}", data=body, headers=headers, method=method)
             try:
                 with _DIRECT_HTTP_OPENER.open(req, timeout=req_timeout) as resp:
@@ -2284,6 +2289,10 @@ PANEL_HTML = r"""<!DOCTYPE html>
     --err-fg: #f87171;
   }
   * { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    overflow-y: auto;
+  }
   body {
     margin: 0;
     padding: 14px;
@@ -2569,6 +2578,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
     color: var(--muted);
     font-weight: 600;
     font-size: 11.5px;
+    position: sticky;
+    top: 0;
+    z-index: 1;
   }
   .sd-table tr:hover td {
     background: #141c28;
@@ -3432,7 +3444,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
 
       <div id="sdWarnBox" class="warn-box" style="display:none;"></div>
 
-      <div style="overflow-x:auto;">
+      <div style="overflow-x:auto; max-height:360px; overflow-y:auto;">
         <table class="sd-table">
           <thead>
             <tr>
@@ -4617,10 +4629,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
       drawLcdPreviewCanvas();
     }
     if (tabId === "sd") {
-      if (!sdFilesData) {
-        refreshSdFiles(false);
-      } else {
-        renderSdFilesTable();
+      renderSdFilesTable();
+      if (!sdActionBusy && (!lastBridgeStatus || (lastBridgeStatus.connected && !lastBridgeStatus.sdBusy))) {
+        refreshSdFiles(true);
       }
     }
   };
@@ -5094,11 +5105,11 @@ PANEL_HTML = r"""<!DOCTYPE html>
     tbl.appendChild(thead);
 
     for (let r = 0; r < mesh.rows; r++) {
-      const tr = document.createElement("tr");
+      const rowEl = document.createElement("tr");
       const rIdx = mesh.rowIndices[r] ?? (mesh.rows - 1 - r);
       const th = document.createElement("th");
       th.textContent = String(rIdx);
-      tr.appendChild(th);
+      rowEl.appendChild(th);
       for (let c = 0; c < mesh.cols; c++) {
         const td = document.createElement("td");
         const v = mesh.matrixRows[r][c];
@@ -5106,9 +5117,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
         td.style.background = v === null ? "#131923" : zToColor(v, mesh.minZ, mesh.maxZ);
         td.style.color = v === null ? "#64748b" : "#0b0f17";
         td.style.fontWeight = "600";
-        tr.appendChild(td);
+        rowEl.appendChild(td);
       }
-      tbl.appendChild(tr);
+      tbl.appendChild(rowEl);
     }
     wrap.innerHTML = "";
     wrap.appendChild(tbl);
@@ -5757,7 +5768,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     keys.forEach(function (k) {
       const b = before ? before[k] : null;
       const a = after ? after[k] : null;
-      const tr = document.createElement("tr");
+      const rowEl = document.createElement("tr");
       const digits = (k === "R" || k === "A" || k === "F" || k === "H") ? 4 : 2;
       const cells = [
         k,
@@ -5770,9 +5781,9 @@ PANEL_HTML = r"""<!DOCTYPE html>
       cells.forEach(function (txt) {
         const td = document.createElement("td");
         td.textContent = txt;
-        tr.appendChild(td);
+        rowEl.appendChild(td);
       });
-      tbl.appendChild(tr);
+      tbl.appendChild(rowEl);
     });
     wrap.innerHTML = "";
     wrap.appendChild(tbl);
@@ -6374,7 +6385,7 @@ PANEL_HTML = r"""<!DOCTYPE html>
     }
 
     filtered.forEach(function (f) {
-      const tr = document.createElement("tr");
+      const rowEl = document.createElement("tr");
       const longPath = String(f.path || f.display || f.name || "");
       const shortPath = String(f.shortPath || longPath);
       const baseName = String(f.name || longPath);
@@ -6425,12 +6436,12 @@ PANEL_HTML = r"""<!DOCTYPE html>
       actWrap.appendChild(delBtn);
       tdAct.appendChild(actWrap);
 
-      tr.appendChild(tdName);
-      tr.appendChild(tdFolder);
-      tr.appendChild(tdShort);
-      tr.appendChild(tdSize);
-      tr.appendChild(tdAct);
-      tbody.appendChild(tr);
+      rowEl.appendChild(tdName);
+      rowEl.appendChild(tdFolder);
+      rowEl.appendChild(tdShort);
+      rowEl.appendChild(tdSize);
+      rowEl.appendChild(tdAct);
+      tbody.appendChild(rowEl);
     });
     renderSdButtonsState();
   };
@@ -6971,13 +6982,13 @@ PANEL_HTML = r"""<!DOCTYPE html>
           const tbl = document.createElement("table");
           tbl.className = "mesh-table";
           dm.forEach(function (row) {
-            const tr = document.createElement("tr");
+            const rowEl = document.createElement("tr");
             row.forEach(function (v) {
               const td = document.createElement("td");
               td.textContent = v === null ? "." : ((v >= 0 ? "+" : "") + v.toFixed(3));
-              tr.appendChild(td);
+              rowEl.appendChild(td);
             });
-            tbl.appendChild(tr);
+            tbl.appendChild(rowEl);
           });
           dWrap.innerHTML = "";
           dWrap.appendChild(tbl);
@@ -9097,13 +9108,22 @@ class MRiscoCPanelCapability(PagesPluginCapabilityBase):
                     self._safe_post({"type": "pipeline_report", "report": pl_rep})
 
             sd_count_status = status.get("sdFilesCount")
+            sd_seq_status = status.get("sdListSeq")
+            sd_refreshing_status = bool(status.get("sdRefreshing", False))
             cached_count = len(cached_sd.get("files", [])) if isinstance(cached_sd, dict) else -1
+            cached_seq = cached_sd.get("seq") if isinstance(cached_sd, dict) else None
             need_sd_sync = cur_connected and not cur_sd_busy and (
                 cached_sd is None
-                or bool(cached_sd.get("refreshing", False))
-                or prev_connected is False
-                or prev_sd_busy
-                or (isinstance(sd_count_status, int) and sd_count_status != cached_count)
+                or (
+                    not sd_refreshing_status
+                    and (
+                        bool(cached_sd.get("refreshing", False))
+                        or prev_connected is False
+                        or prev_sd_busy
+                        or (isinstance(sd_seq_status, int) and sd_seq_status != cached_seq)
+                        or (isinstance(sd_count_status, int) and sd_count_status != cached_count)
+                    )
+                )
             )
             if need_sd_sync:
                 try:

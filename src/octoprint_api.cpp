@@ -85,6 +85,10 @@ void handleOtaChunk(AsyncWebServerRequest* request, const uint8_t* data, size_t 
             return;
         }
 
+        if (request->client() != nullptr) {
+            request->client()->setRxTimeout(BridgeConfig::HTTP_UPLOAD_RX_TIMEOUT_S);
+        }
+
         request->onDisconnect([request]() {
             bool abortNeeded = false;
             portENTER_CRITICAL(&g_otaMux);
@@ -577,6 +581,9 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
         doc["bftEnabled"] = tel.bftEnabled;
         doc["amlSupported"] = tel.amlSupported;
         doc["sdFilesCount"] = sdMeta.count;
+        doc["sdListSeq"] = sdMeta.seq;
+        doc["sdRefreshing"] = sdMeta.refreshing;
+        doc["sdMediaPresent"] = sdMeta.mediaPresent;
         doc["lastError"] = g_bridge->getLastError();
         doc["hotendActual"] = t.hotendActual;
         doc["hotendTarget"] = t.hotendTarget;
@@ -1099,10 +1106,14 @@ bool OctoPrintApiServer::begin(MarlinBridge* bridge, uint16_t port, bool littleF
                 g_uploadHttpStatus = 500;
                 g_uploadErrMsg = "";
 
+                if (request->client() != nullptr) {
+                    request->client()->setRxTimeout(BridgeConfig::HTTP_UPLOAD_RX_TIMEOUT_S);
+                }
+
                 request->onDisconnect([request]() {
                     if (g_uploadOwner == request) {
                         g_uploadOwner = nullptr;
-                        g_bridge->abortHttpUpload();
+                        g_bridge->abortHttpUpload("Przerwano upload HTTP po rozlaczeniu klienta");
                         Serial.println("[SD] Przerwano upload HTTP po rozlaczeniu klienta");
                     }
                     if (g_uploadCompletedReq == request) {

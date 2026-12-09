@@ -4,7 +4,10 @@
 
 namespace BridgeConfig {
     // Wersja firmware mostka
-    constexpr const char* FW_VERSION = "1.4.0-etap6";
+    constexpr const char* FW_VERSION = "1.4.1-etap6";
+
+    // Timeout bezczynnosci RX (w sekundach) dla dlugich uploadow HTTP (/api/files/local, /api/bridge/ota)
+    constexpr uint32_t HTTP_UPLOAD_RX_TIMEOUT_S = 60;
 
     // Port diagnostyczny UART (logi przez Serial)
     constexpr uint32_t DEBUG_SERIAL_BAUD = 115200;

@@ -3519,7 +3519,15 @@ bool MarlinBridge::finishHttpUpload() {
     return true;
 }
 
-void MarlinBridge::abortHttpUpload() {
+void MarlinBridge::abortHttpUpload(const char* reason) {
+    size_t received = g_marlin.uploadLen;
+    if (reason != nullptr && reason[0] != '\0') {
+        g_marlin.lastError = reason;
+        char infoBuf[BridgeConfig::CONSOLE_LINE_MAX];
+        snprintf(infoBuf, sizeof(infoBuf), "[SD] %s (odebrano %u B)",
+                 reason, static_cast<unsigned int>(received));
+        pushConsole(ConsoleDir::INFO, infoBuf, millis());
+    }
     cleanupSpoolStorage();
     g_marlin.uploadState.store(BridgeUploadState::IDLE);
     g_marlin.uploadLen = 0;

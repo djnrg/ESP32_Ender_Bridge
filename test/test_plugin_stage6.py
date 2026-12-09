@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -498,6 +499,58 @@ class TestI18nAndVersion150(unittest.TestCase):
         cap._handle_set_lang("pl")
         self.assertEqual(cap._get_lang(), "pl")
         self.assertEqual(json.loads(cap.get_config()).get("lang"), "pl")
+
+    def test_sd_table_no_tr_shadowing_and_seq_sync(self) -> None:
+        m = re.search(r"<script>(.*?)</script>", plugin.PANEL_HTML, re.S)
+        self.assertIsNotNone(m)
+        script = m.group(1)
+        self.assertIsNone(re.search(r"\b(const|let|var)\s+tr\b", script))
+
+        cap = plugin.MRiscoCPanelCapability()
+        posted: list[dict] = []
+        cap.post_message = lambda msg: posted.append(msg)  # type: ignore[method-assign]
+        with cap._state_lock:
+            cap._ui_ready = True
+            cap._last_connected = True
+            cap._last_sd_busy = False
+            cap._sd_files_cache = {
+                "seq": 1,
+                "refreshing": False,
+                "mediaPresent": True,
+                "files": [{"name": "a.gcode", "shortPath": "A.GCO", "size": 100}],
+            }
+
+        class FakeClient:
+            def get_effective_host(self) -> str:
+                return "http://192.168.0.205"
+
+            def get_status(self) -> dict:
+                return {
+                    "connected": True,
+                    "sdBusy": False,
+                    "uptimeMs": 5000,
+                    "sdFilesCount": 1,
+                    "sdListSeq": 2,
+                    "sdRefreshing": False,
+                }
+
+            def get_sd_files(self, refresh: bool = False, wait_refresh: bool = True) -> dict:
+                return {
+                    "seq": 2,
+                    "refreshing": False,
+                    "mediaPresent": True,
+                    "files": [{"name": "b.gcode", "shortPath": "B.GCO", "size": 200}],
+                }
+
+            def get_console(self, since: int = 0) -> dict:
+                return {"lastSeq": since, "filterTemp": True, "entries": []}
+
+        cap._client = FakeClient()  # type: ignore[assignment]
+        cap._poll_once()
+
+        sd_msgs = [p for p in posted if p.get("type") == "sd_files"]
+        self.assertEqual(len(sd_msgs), 1)
+        self.assertEqual(sd_msgs[0]["data"]["files"][0]["name"], "b.gcode")
 
 
 if __name__ == "__main__":
