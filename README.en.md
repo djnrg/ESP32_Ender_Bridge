@@ -1,11 +1,11 @@
 # ESP32-S3 ↔ Creality Ender 3 V2 Bridge (`MRiscoC`)
 
-**Language:** [Polski](README.md) • **English**
+**Language:** [Polski](README.md) • **English** • **[📚 GitHub Wiki (EN / PL)](https://github.com/djnrg/ESP32_Ender_Bridge/wiki/Home-%28EN%29)**
 
 An autonomous **Wi-Fi ↔ USB OTG Host** bridge running on an **ESP32-S3-N16R8**, paired with the **MRiscoC Panel** plugin for **OrcaSlicer 2.5.2**. It lets you print wirelessly, run full printer calibrations, and manage your **Creality Ender 3 V2** (BLTouch + Dual-Z + **MRiscoC** `Ender3V2-422-BLTUBL-MPC` @ `250000` baud) through a single asynchronous REST API on port `80`.
 
 > **Project status:** Stages **0–6 complete and verified on hardware**  
-> ESP32-S3 firmware: `1.4.0-etap6` • OrcaSlicer 2.5.2 plugin: `v1.5.0` (bilingual: **PL / EN**)
+> ESP32-S3 firmware: `1.4.1-etap6` • OrcaSlicer 2.5.2 plugin: `v1.5.0` (bilingual: **PL / EN**)
 
 ---
 
@@ -34,6 +34,7 @@ An autonomous **Wi-Fi ↔ USB OTG Host** bridge running on an **ESP32-S3-N16R8**
 
 | Guide | What's inside |
 | :--- | :--- |
+| **[📚 GitHub Wiki (EN / PL)](https://github.com/djnrg/ESP32_Ender_Bridge/wiki/Home-%28EN%29)** | Full bilingual knowledge base (9 EN + 9 PL pages, sidebar navigation, Mermaid diagrams, screenshots, MRiscoC command reference, `curl` API examples & roadmap; source files in [`wiki/`](wiki/)). |
 | **[OrcaSlicer Plugin User Guide (`MRiscoC Panel`)](docs/en/PLUGIN_GUIDE.md)** | macOS installation, permissions, walkthrough of all **8 tabs** with screenshots, `SlicingPipeline`, and LCD JPEG thumbnails. |
 | **[Infrastructure, Hardware & HTTP REST API](docs/en/INFRASTRUCTURE_AND_API.md)** | 2-port `VBUS`-isolated wiring, 16 MB partition table, PlatformIO build/OTA, and the full HTTP `:80` REST API spec. |
 | **[Troubleshooting & Safety](docs/en/TROUBLESHOOTING.md)** | USB detection after 24V power-off, macOS Local Network permissions, `409 Conflict`, `C35`/`C108`, `C104` PTFE limits, and `C10` backups. |
@@ -158,7 +159,7 @@ For permissions, printer thumbnail settings, and all 8 tabs, see **[docs/en/PLUG
 python3 test/test_plugin_stage6.py
 ```
 
-All `11/11` unit tests (`thumbnail_JPG` → `thumbnail` conversion, `MINX..MAXZ` bounding box math, `ubl_load` / `aml_c29a` / `adaptive_c29` start G-code automation, anti-duplication guards, and `--postprocess` CLI mode) pass on both Python `3.9` and OrcaSlicer's bundled Python `3.12`.
+All `14/14` unit tests (`v1.5.0` PL/EN i18n, `sdListSeq` SD table sync, `thumbnail_JPG` → `thumbnail` conversion, `MINX..MAXZ` bounding box math, `ubl_load` / `aml_c29a` / `adaptive_c29` start G-code automation, anti-duplication guards, and `--postprocess` CLI mode) pass on both Python `3.9` and OrcaSlicer's bundled Python `3.12`.
 
 ---
 

@@ -1,11 +1,11 @@
 # ESP32-S3 ↔ Creality Ender 3 V2 Bridge (`MRiscoC`)
 
-**Język:** **Polski** • [English](README.en.md)
+**Język:** **Polski** • [English](README.en.md) • **[📚 GitHub Wiki (PL / EN)](https://github.com/djnrg/ESP32_Ender_Bridge/wiki)**
 
 Autonomiczny mostek **Wi-Fi ↔ USB OTG Host** na układzie **ESP32-S3-N16R8** oraz dedykowany plugin **MRiscoC Panel** dla **OrcaSlicer 2.5.2**, umożliwiające bezprzewodowe drukowanie, pełną kalibrację i zarządzanie drukarką **Creality Ender 3 V2** (BLTouch + Dual-Z + firmware **MRiscoC** `Ender3V2-422-BLTUBL-MPC` @ `250000` baud) przez jedno asynchroniczne REST API na porcie `80`.
 
 > **Status projektu:** Etapy **0–6 ukończone i zweryfikowane na sprzęcie**  
-> Firmware ESP32-S3: `1.4.0-etap6` • Plugin OrcaSlicer 2.5.2: `v1.5.0` (dwujęzyczny: **PL / EN**)
+> Firmware ESP32-S3: `1.4.1-etap6` • Plugin OrcaSlicer 2.5.2: `v1.5.0` (dwujęzyczny: **PL / EN**)
 
 ---
 
@@ -34,6 +34,7 @@ Autonomiczny mostek **Wi-Fi ↔ USB OTG Host** na układzie **ESP32-S3-N16R8** o
 
 | Dokument | Zawartość |
 | :--- | :--- |
+| **[📚 GitHub Wiki (PL / EN)](https://github.com/djnrg/ESP32_Ender_Bridge/wiki)** | Kompletna dwujęzyczna baza wiedzy (9 stron PL + 9 stron EN, nawigacja boczna, diagramy Mermaid, zrzuty ekranu, referencja kodów MRiscoC, API `curl` i roadmapa; źródła w [`wiki/`](wiki/)). |
 | **[Instrukcja pluginu OrcaSlicer (`MRiscoC Panel`)](docs/PLUGIN_GUIDE.md)** | Instalacja na macOS, uprawnienia, szczegółowy opis wszystkich **8 zakładek** ze zrzutami ekranu, `SlicingPipeline` i miniatury JPEG LCD. |
 | **[Infrastruktura, sprzęt i HTTP REST API](docs/INFRASTRUCTURE_AND_API.md)** | Schemat 2-portowy z izolacją `VBUS`, tablica partycji 16 MB, kompilacja PlatformIO, Wi-Fi OTA oraz pełna specyfikacja wszystkich endpointów HTTP `:80`. |
 | **[Diagnostyka i rozwiązywanie problemów](docs/TROUBLESHOOTING.md)** | Najczęstsze problemy (USB po wyłączeniu 24V, uprawnienia macOS, `409 Conflict`, `C35`/`C108`, bezpieczeństwo `C104` i kopia `C10`). |
@@ -157,7 +158,7 @@ Pełny przewodnik po instalacji, uprawnieniach i wszystkich 8 zakładkach znajdu
 python3 test/test_plugin_stage6.py
 ```
 
-Wszystkie `11/11` testów jednostkowych (konwersja miniatur `thumbnail_JPG` → `thumbnail`, kalkulacja `MINX..MAXZ`, automatyzacja `ubl_load` / `aml_c29a` / `adaptive_c29`, ochrona przed duplikacją, tryb CLI `--postprocess`) przechodzą zarówno w Pythonie `3.9`, jak i w interpreterze Python `3.12` wbudowanym w OrcaSlicer.
+Wszystkie `14/14` testów jednostkowych (dwujęzyczność PL/EN `v1.5.0`, synchronizacja tabeli SD `sdListSeq`, konwersja miniatur `thumbnail_JPG` → `thumbnail`, kalkulacja `MINX..MAXZ`, automatyzacja `ubl_load` / `aml_c29a` / `adaptive_c29`, ochrona przed duplikacją, tryb CLI `--postprocess`) przechodzą zarówno w Pythonie `3.9`, jak i w interpreterze Python `3.12` wbudowanym w OrcaSlicer.
 
 ---
 

@@ -4,7 +4,7 @@
 
 Kompleksowy przewodnik instalacji, konfiguracji i obsługi pluginu **`mrisoc_ender_bridge.py` (`v1.5.0`)** przeznaczonego dla **OrcaSlicer 2.5.2** (macOS) oraz mostka **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)**.
 
-← [Powrót do README](../README.md) • [Infrastruktura i REST API](INFRASTRUCTURE_AND_API.md) • [Rozwiązywanie problemów](TROUBLESHOOTING.md)
+← [Powrót do README](../README.md) • [GitHub Wiki](https://github.com/djnrg/ESP32_Ender_Bridge/wiki) • [Infrastruktura i REST API](INFRASTRUCTURE_AND_API.md) • [Rozwiązywanie problemów](TROUBLESHOOTING.md)
 
 ---
 

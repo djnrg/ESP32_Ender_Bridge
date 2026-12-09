@@ -2,7 +2,7 @@
 
 Wersjonowany plugin Pythona (`v1.5.0`, wyłącznie biblioteka standardowa Pythona, dwujęzyczny **PL / EN**) współpracujący z mostkiem **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** (`fwVersion >= 1.4.0-etap6`) przez asynchroniczne HTTP REST API na porcie `80`.
 
-> **Pełna dokumentacja użytkownika ze zrzutami ekranu wszystkich 8 zakładek:** [docs/PLUGIN_GUIDE.md](../docs/PLUGIN_GUIDE.md) • [English]( ../docs/en/PLUGIN_GUIDE.md)  
+> **Pełna dokumentacja użytkownika ze zrzutami ekranu wszystkich 8 zakładek:** [docs/PLUGIN_GUIDE.md](../docs/PLUGIN_GUIDE.md) • [English](../docs/en/PLUGIN_GUIDE.md) • [GitHub Wiki (PL / EN)](https://github.com/djnrg/ESP32_Ender_Bridge/wiki)  
 > **Dokumentacja główna projektu i API:** [README.md](../README.md) • [README.en.md](../README.en.md) • [docs/INFRASTRUCTURE_AND_API.md](../docs/INFRASTRUCTURE_AND_API.md)
 
 ## Funkcje (`v1.5.0`)

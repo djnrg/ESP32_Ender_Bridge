@@ -4,7 +4,7 @@
 
 Common issues, HTTP error codes, MRiscoC quirks, and safety checks for the **ESP32-S3 ↔ Ender 3 V2 (MRiscoC)** bridge.
 
-← [Back to README](../../README.en.md) • [Plugin User Guide](PLUGIN_GUIDE.md) • [Infrastructure & REST API](INFRASTRUCTURE_AND_API.md)
+← [Back to README](../../README.en.md) • [GitHub Wiki](https://github.com/djnrg/ESP32_Ender_Bridge/wiki/Home-%28EN%29) • [Plugin User Guide](PLUGIN_GUIDE.md) • [Infrastructure & REST API](INFRASTRUCTURE_AND_API.md)
 
 ---
 

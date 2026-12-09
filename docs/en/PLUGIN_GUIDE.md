@@ -4,7 +4,7 @@
 
 This guide covers installing, configuring, and using **`mrisoc_ender_bridge.py` (`v1.5.0`)** in **OrcaSlicer 2.5.2** (macOS) with the **ESP32-S3-N16R8 ↔ Ender 3 V2 (MRiscoC)** bridge.
 
-← [Back to README](../../README.en.md) • [Infrastructure & REST API](INFRASTRUCTURE_AND_API.md) • [Troubleshooting](TROUBLESHOOTING.md)
+← [Back to README](../../README.en.md) • [GitHub Wiki](https://github.com/djnrg/ESP32_Ender_Bridge/wiki/Home-%28EN%29) • [Infrastructure & REST API](INFRASTRUCTURE_AND_API.md) • [Troubleshooting](TROUBLESHOOTING.md)
 
 ---
 

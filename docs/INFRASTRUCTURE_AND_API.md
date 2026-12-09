@@ -2,9 +2,9 @@
 
 **Język:** **Polski** • [English](en/INFRASTRUCTURE_AND_API.md)
 
-Dokument opisuje warstwę sprzętową, konfigurację **PlatformIO**, architekturę oprogramowania układowego **ESP32-S3-N16R8** (`1.4.0-etap6`) oraz pełny kontrakt **HTTP REST API** na porcie `80`.
+Dokument opisuje warstwę sprzętową, konfigurację **PlatformIO**, architekturę oprogramowania układowego **ESP32-S3-N16R8** (`1.4.1-etap6`) oraz pełny kontrakt **HTTP REST API** na porcie `80`.
 
-← [Powrót do README](../README.md) • [Instrukcja pluginu OrcaSlicer](PLUGIN_GUIDE.md) • [Rozwiązywanie problemów](TROUBLESHOOTING.md)
+← [Powrót do README](../README.md) • [GitHub Wiki](https://github.com/djnrg/ESP32_Ender_Bridge/wiki) • [Instrukcja pluginu OrcaSlicer](PLUGIN_GUIDE.md) • [Rozwiązywanie problemów](TROUBLESHOOTING.md)
 
 ---
 
@@ -128,7 +128,7 @@ Wszystkie endpointy działają w ramach jednego asynchronicznego serwera `ESPAsy
 | Metoda | Ścieżka | Opis |
 | :--- | :--- | :--- |
 | `GET` | `/` | Wbudowany panel WWW (`DASHBOARD_HTML`). |
-| `GET` | `/api/version` | Wersja API (`api: "0.1"`, `server: "1.4.0-etap6"`) do testu połączenia w OrcaSlicer. |
+| `GET` | `/api/version` | Wersja API (`api: "0.1"`, `server: "1.4.1-etap6"`) do testu połączenia w OrcaSlicer. |
 | `GET` | `/api/printer` | Status drukarki i temperatury (`tool0`, `bed`, flagi `operational`/`printing`/`ready`). |
 | `GET` | `/api/job` | Status aktualnego zadania w formacie OctoPrint. |
 | `POST` | `/api/printer/command` | Kolejkowanie komend G/M/C (`{"command": "..."}` lub `{"commands": [...]}`). Zwraca `204` (lub `409` podczas transferu SD / OTA). |
@@ -141,7 +141,7 @@ Wszystkie endpointy działają w ramach jednego asynchronicznego serwera `ESPAsy
 
 | Metoda | Ścieżka | Opis |
 | :--- | :--- | :--- |
-| `GET` | `/api/bridge/status` | Pełna telemetria JSON: `connected`, `sdBusy`, `sdProgress`, `sdTotal`, `spoolSource`, `lastSpoolSource`, `transferMode`, `lastTransferMode`, `bftDetected`, `bftSupported`, `bftEnabled`, `amlSupported`, `sdFilesCount`, `hotendActual/Target`, `bedActual/Target`, `freePsram`, `fsTotal`, `fsFree`, `fwVersion`, `wifiRssi`, `uptimeMs`, `resendTotal`, `lastResendCount`, `lastTransferBytes`, `lastTransferMs`, `lastTransferKbps`, `usbRxDrop`, `usbRxErr`, `lastError`. |
+| `GET` | `/api/bridge/status` | Pełna telemetria JSON: `connected`, `sdBusy`, `sdProgress`, `sdTotal`, `spoolSource`, `lastSpoolSource`, `transferMode`, `lastTransferMode`, `bftDetected`, `bftSupported`, `bftEnabled`, `amlSupported`, `sdFilesCount`, `sdListSeq`, `sdRefreshing`, `sdMediaPresent`, `hotendActual/Target`, `bedActual/Target`, `freePsram`, `fsTotal`, `fsFree`, `fwVersion`, `wifiRssi`, `uptimeMs`, `resendTotal`, `lastResendCount`, `lastTransferBytes`, `lastTransferMs`, `lastTransferKbps`, `usbRxDrop`, `usbRxErr`, `lastError`. |
 | `POST` | `/api/bridge/bft` | Włącza lub wyłącza binarny transfer `M28 B1` (`{"enabled": true/false}`). Zwraca `409` w trakcie transferu SD lub OTA. |
 | `GET` | `/api/bridge/sd/files` | Lista plików karty SD z polami `name`, `path`, `shortPath`, `size`, `dir`. |
 | `POST` | `/api/bridge/sd/refresh` | Wymusza odświeżenie listy plików SD (`M21` + `M20 L`). |
